@@ -1019,9 +1019,12 @@ public final class Workspace {
 
     /// The next of `ids` to visit (the HUD counters, ⌘J): the first, or moving on from the tile the
     /// user is on once they have seen it — as they have an app conversation that opened in its app.
-    public func next(in ids: Set<String>) -> String? {
+    /// The user is on the selection unless `on` says otherwise (the overseer, while its panel
+    /// shows: it is never selected); on a linked session, they are on the tile it reports to.
+    public func next(in ids: Set<String>, on: String? = nil) -> String? {
+        let at = (on ?? selectedId).map { linkedConversation($0) ?? $0 }
         // Opened, the tile last visited may have stopped waiting: it is passed as it was then.
-        let current = visited?.id == selectedId ? visited : selectedId.flatMap(info)
+        let current = visited?.id == at ? visited : at.flatMap(info)
         visited = ids.compactMap(info).next(after: current).flatMap(info)
         return visited?.id
     }

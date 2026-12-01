@@ -205,12 +205,13 @@ final class AppModel {
 
     /// Opens a tile: in place on the board, or for a Claude or Codex conversation, straight in its
     /// app, landing where the opened tile would have. `inApp: false` shows such a conversation's
-    /// transcript in Tessera instead. (Opening anything leaves triage.)
+    /// transcript in Tessera instead. (Opening anything leaves triage and the overseer's panel.)
     func open(_ id: String, inApp: Bool = true, paging: Bool = false) {
-        // The overseer's tile never expands: everywhere it can be opened from lands in its panel.
-        if id == workspace.overseerId { openOverseer(); return }
-        showTriage = false
+        // The overseer's tile never expands: everywhere it can be opened from lands in its panel
+        // (and leaves it showing: only ⌘O puts it away).
+        if id == workspace.overseerId { showOverseerPanel(); return }
         act(Style.Motion.zoom) {
+            leaveOverlays()
             workspace.open(id, inApp: inApp, nativeAt: appRect(for: id), paging: paging)
             // A docked tile is open where it is: the keyboard goes to it there.
             if workspace.expandedId == nil, workspace.dock.contains(id), keyView(id) != nil { keyboardDock = id }
@@ -231,7 +232,17 @@ final class AppModel {
 
     /// Every way of starting a tile ends here: `make` starts it, and it opens at once.
     func create(_ make: (Workspace) -> String?) {
-        act(Style.Motion.zoom) { if let id = make(workspace) { workspace.open(id) } }
+        act(Style.Motion.zoom) {
+            leaveOverlays()
+            if let id = make(workspace) { workspace.open(id) }
+        }
+    }
+
+    /// What acts on the board first puts away what covers it (triage, the overseer's panel): a tile
+    /// opened or a filter typed behind a scrim is not seen.
+    private func leaveOverlays() {
+        if showTriage { showTriage = false }
+        if showOverseer { showOverseer = false }
     }
 
     /// Back to the board; the tile stays selected.
@@ -430,7 +441,10 @@ final class AppModel {
     func beginFilter(text: String? = nil) {
         isFiltering = true
         keyboardDock = nil
-        onBoard { $0.query.text = text ?? $0.query.text }
+        onBoard {
+            leaveOverlays()
+            $0.query.text = text ?? $0.query.text
+        }
         filterFocus &+= 1
     }
 
@@ -551,7 +565,7 @@ final class AppModel {
 
     /// The HUD counters and ⌘J: opens the next of `ids` in the order they are visited.
     func jump(to ids: Set<String>) {
-        if let id = workspace.next(in: ids) { openWaiting(id) }
+        if let id = workspace.next(in: ids, on: showOverseer ? workspace.overseerId : nil) { openWaiting(id) }
     }
 
     /// ⌃Tab: back to the tile opened before this one, and again to return. Like ⌘[ ⌘], it stays in
@@ -650,6 +664,11 @@ final class AppModel {
     /// (⌘O again puts it away), with `question` put to it when there is one.
     func openOverseer(asking question: String? = nil) {
         if question == nil, showOverseer { return closeOverseer() }
+        showOverseerPanel(asking: question)
+    }
+
+    /// The overseer's panel on show, and left there if it already is (⌘J reaching the overseer).
+    private func showOverseerPanel(asking question: String? = nil) {
         guard workspace.overseer(asking: question) != nil else { return }
         workspace.overseerChat.markSeen()
         if let id = workspace.overseerId { workspace.acknowledge(id) }

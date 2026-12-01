@@ -31,6 +31,10 @@
   conversation, not the process, and the question says so. Idle tiles close as before. Shut Down
   All Terminals says how many it stops and how many of those are busy before it does, and leaves
   the overseer running.
+- Fixed: with the overseer asking, ⌘J opened its panel and the next ⌘J shut it, over and over,
+  so nothing waiting behind it was reached. ⌘J leaves the panel showing and goes on from it.
+- Fixed: with the overseer's panel or triage showing, ⌘T, ⌘F and ⌘J opened a tile or typed a
+  filter behind it. Whatever acts on the board puts the panel away first.
 
 - Antigravity app conversations show what they say and what they're doing. Tessera reads the
   app's `conversation_summaries.db` and each conversation's step store (Antigravity 2.36) instead

@@ -370,6 +370,28 @@ final class LaneAskingTests: XCTestCase {
         XCTAssertTrue(workspace.waitingTarget(cat).inApp)
     }
 
+    /// ⌘J moves on from where the user is. That is not always the selection: the overseer's
+    /// panel is not a tile, and a linked session's panel stands for the tile it reports to.
+    @MainActor
+    func testNextGoesOnFromWhereTheUserIsNotOnlyTheSelection() async throws {
+        let workspace = try board()
+        workspace.overseerCommand = "cat"
+        let over = try XCTUnwrap(workspace.overseer())
+        let first = workspace.launch(command: "cat", cwd: dir.path), second = workspace.launch(command: "cat", cwd: dir.path)
+        defer { [first, second].forEach(workspace.shutDown) }
+        XCTAssertEqual(workspace.selectedId, second)
+        let tiles: Set = [over, first, second]
+        let fromOverseer = try XCTUnwrap(workspace.next(in: tiles, on: over))
+        XCTAssertNotEqual(fromOverseer, over, "with its panel showing, the overseer is passed, not returned to")
+        // From the overseer, round all three, and back to it: nothing behind it is skipped.
+        workspace.select(fromOverseer)
+        let third = try XCTUnwrap(workspace.next(in: tiles))
+        XCTAssertEqual(Set([over, fromOverseer, third]), tiles)
+        // On a linked session's panel, the user is on its parent.
+        let child = link(.idle, detail: nil, to: first, in: workspace)
+        XCTAssertEqual(workspace.next(in: [first, second], on: child), second)
+    }
+
     /// A notification about the linked session itself shows that session, not its parent.
     @MainActor
     func testALinkedSessionIsItsOwnWaitingTarget() async throws {
