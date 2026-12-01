@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class AppModel {
     let workspace = Workspace()
     @ObservationIgnored lazy var server = HostServer(workspace: workspace, open: { [weak self] in self?.open($0) },
-                                                     close: { [weak self] in self?.close($0) })
+                                                     close: { [weak self] in self?.close([$0], fromPhone: true) })
     var showPalette = false {
         didSet {
             if showPalette { showTriage = false; showOverseer = false } else { launchDirectory = nil }
@@ -242,17 +242,14 @@ final class AppModel {
     /// Closes tiles (an app conversation: hides it), and offers the way back: a toast, and Undo on
     /// the Edit menu (⌘Z). Every close comes through here. `by` names who asked — the toast says
     /// so when it wasn't the developer.
-    func close(_ ids: [String], by: String = "the developer") {
-        // A tile whose agent holds shared hardware asks first: closing ends the agent and the
-        // reservation only orphans. An unavailable Accord yields no warning, as before.
-        if by == "the developer", let warning = workspace.closeWarning(for: ids) {
-            let alert = NSAlert()
-            alert.messageText = ids.count == 1 ? "Close this tile?" : "Close \(ids.count) tiles?"
-            alert.informativeText = warning
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "Close")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+    func close(_ ids: [String], by: String = "the developer", fromPhone: Bool = false) {
+        // A close that would end something asks first: a terminal in the middle of its work (Undo
+        // brings back the tile, not the process), or an agent holding shared hardware (the
+        // reservation only orphans). An unavailable Accord yields no warning about holds. A close
+        // sent from the phone is asked about holds alone, as it always was: a question about the
+        // terminal would wait on the Mac with no one there.
+        if by == "the developer", let warning = workspace.closeWarning(for: ids, stops: !fromPhone) {
+            guard confirm(ids.count == 1 ? "Close this tile?" : "Close \(ids.count) tiles?", warning, button: "Close") else { return }
         }
         act(Style.Motion.standard) {
             let closed = ids.compactMap { workspace.close($0, by: by) }
@@ -277,6 +274,21 @@ final class AppModel {
     }
 
     func close(_ id: String, by: String = "the developer") { close([id], by: by) }
+
+    /// A warning the user answers before something that can't be taken back; true to go ahead.
+    func confirm(_ title: String, _ text: String, button: String) -> Bool {
+        #if DEBUG
+        // A scripted run has no one to answer.
+        if ProcessInfo.processInfo.environment["TESSERA_DEBUG_ACTIONS"] != nil { return true }
+        #endif
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
 
     /// Brings closed tiles and hidden conversations back to their places (Undo, the toast, ⌘K's
     /// "Reopen …", which also opens the tile).
@@ -330,7 +342,12 @@ final class AppModel {
         case .showHidden: reopen(ids)
         case .markAllSeen: ids.forEach(workspace.dismiss)
         case .restartFailed: ids.forEach(workspace.restart)
-        case .shutDownAll: ids.forEach(workspace.shutDown)
+        case .shutDownAll:
+            // One chord stops every agent in every tab: it says so first.
+            guard !ids.isEmpty, confirm(ids.count == 1 ? "Shut down 1 terminal?" : "Shut down \(ids.count) terminals?",
+                                        Workspace.shutDownWarning(count: ids.count, busy: workspace.busyTerminals(among: ids).count),
+                                        button: "Shut Down") else { return }
+            ids.forEach(workspace.shutDown)
         case .resumeAll: ids.forEach(workspace.resume)
         }
     }

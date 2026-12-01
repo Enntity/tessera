@@ -109,6 +109,27 @@ final class CloseTileTests: XCTestCase {
         XCTAssertEqual(workspace.recentlyClosed.tiles.first?.id, cat)
     }
 
+    /// The developer's own close asks before it ends a running program, and only then: their own
+    /// typing never holds it up, and an idle shell closes as it always did.
+    @MainActor
+    func testTheDevelopersCloseWarnsOnlyAboutWhatItWouldStop() async throws {
+        let workspace = try board()
+        workspace.overseerCommand = "cat"
+        let over = try XCTUnwrap(workspace.overseer())
+        let cat = workspace.launch(command: "cat", cwd: dir.path)
+        defer { workspace.shutDown(cat) }
+        for _ in 0..<200 where workspace.terminals[cat]?.runsForegroundProgram != true { try await Task.sleep(nanoseconds: 50_000_000) }
+        let title = try XCTUnwrap(workspace.info(cat)?.title)
+        let warning = try XCTUnwrap(workspace.closeWarning(for: [cat]))
+        XCTAssertTrue(warning.hasPrefix("\(title) is "), warning)
+        XCTAssertEqual(workspace.busyTerminals(among: [cat]), [cat])
+        XCTAssertNil(workspace.closeWarning(for: [cat], stops: false), "a close from the phone is asked about holds alone")
+        workspace.shutDown(cat)
+        XCTAssertNil(workspace.closeWarning(for: [cat]), "nothing runs in a terminal that was shut down")
+        // Shut Down All reaches every tab's terminals but leaves the overseer running.
+        XCTAssertFalse(workspace.targets(of: .shutDownAll).contains(over))
+    }
+
     @MainActor
     func testADeclinedCardKeepsTheTile() async throws {
         let workspace = try board()

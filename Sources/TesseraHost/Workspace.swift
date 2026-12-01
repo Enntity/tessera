@@ -650,7 +650,9 @@ public final class Workspace {
             return hiddenTiles.map(\.id).filter(groups.members(of: tab).contains)
         }
         return (command.everyTab ? order : visibleIds).filter { id in
-            info(id).map { command.applies(to: $0, suspended: isSuspended(id)) } ?? false
+            // The overseer is not one of the board's terminals: Shut Down All leaves it running.
+            if command == .shutDownAll, id == overseerId { return false }
+            return info(id).map { command.applies(to: $0, suspended: isSuspended(id)) } ?? false
         }
     }
 
@@ -1426,6 +1428,19 @@ public final class Workspace {
         return .ok
     }
 
+    /// The close rules for tile `id` as it stands. The developer's own close leaves out what only
+    /// guards against an agent: their own typing, and reservations (`closeWarning` says those in
+    /// its own words).
+    private func closeCheck(_ id: String, activity: TileActivity, byDeveloper: Bool = false) -> CloseCheck {
+        let t = terminals[id]
+        return Self.closeCheck(isOverseer: id == overseerId, isDeskCard: id.hasPrefix(AgentDesk.idPrefix),
+                               isTerminal: t != nil, activity: activity, running: t?.isRunning ?? false,
+                               suspended: t?.isSuspended ?? false, isAgent: t != nil && isWakeableTerminal(id),
+                               foregroundProgram: t?.runsForegroundProgram ?? false,
+                               lastUserInputAt: byDeveloper ? nil : t?.lastUserInputAt,
+                               holds: byDeveloper ? [] : tileHolds(id))
+    }
+
     /// `close_tile` and `tessera close`: closes like the developer's own Close (toast, Undo) or
     /// dismisses a desk card. A busy tile is refused unless `force`, which asks the developer on
     /// a desk card first. Every outcome is logged with who asked.
@@ -1440,12 +1455,7 @@ public final class Workspace {
             return "Dismissed \(card.title)."
         }
         guard let info = info(id) else { throw AgentTools.Refusal("No such tile.") }
-        let t = terminals[id]
-        let check = Self.closeCheck(isOverseer: id == overseerId, isDeskCard: id.hasPrefix(AgentDesk.idPrefix),
-                                  isTerminal: t != nil, activity: info.activity, running: t?.isRunning ?? false,
-                                  suspended: t?.isSuspended ?? false, isAgent: t != nil && isWakeableTerminal(id),
-                                  foregroundProgram: t?.runsForegroundProgram ?? false, lastUserInputAt: t?.lastUserInputAt,
-                                  holds: tileHolds(id))
+        let check = closeCheck(id, activity: info.activity)
         let by = senderTile.map { "\(label) (tile \($0))" } ?? label
         func log(_ outcome: String, reason: String? = nil) {
             CloseLog.append(in: directory, tile: id, title: info.title, kind: info.kind.rawValue,
@@ -1516,10 +1526,47 @@ public final class Workspace {
             + "Accord releases \(resources.joined(separator: " and ")) 15 minutes later unless the agent comes back."
     }
 
-    /// The warning text before the developer's own close of tiles that hold reservations; nil
-    /// when nothing held is in the way and close proceeds as today.
-    public func closeWarning(for ids: [String]) -> String? {
-        Self.closeWarning(ids.compactMap { id in info(id).map { (title: $0.title, holds: tileHolds(id)) } })
+    /// The warning before the developer closes terminals in the middle of something: which, and
+    /// what Undo does and doesn't bring back. Nil when none is.
+    nonisolated static func busyWarning(_ tiles: [(title: String, reason: String)]) -> String? {
+        guard !tiles.isEmpty else { return nil }
+        let named = tiles.prefix(4).map { "\($0.title) is \($0.reason)" }
+        let rest = tiles.count > named.count ? ["and \(tiles.count - named.count) more"] : []
+        let one = tiles.count == 1
+        return (named + rest).joined(separator: "; ") + ". Closing stops \(one ? "it" : "them"). "
+            + (one ? "Undo brings the tile back, and an agent's conversation with it" : "Undo brings the tiles back, and agents' conversations with them")
+            + ", but not what was running."
+    }
+
+    /// The terminals among `ids` whose own program a close or a shut-down would cut off, and what
+    /// each is doing (a tile that only shows a linked session's state is not one).
+    private func busy(among ids: [String]) -> [(id: String, reason: String)] {
+        ids.compactMap { id in
+            guard let t = terminals[id], case .busy(let reason) = closeCheck(id, activity: t.info.activity, byDeveloper: true) else { return nil }
+            return (id, reason)
+        }
+    }
+
+    public func busyTerminals(among ids: [String]) -> [String] { busy(among: ids).map(\.id) }
+
+    /// The warning text before the developer's own close: terminals it would stop in the middle of
+    /// something, and reservations it would orphan. Nil when it ends nothing, and close proceeds
+    /// unasked. `stops: false` leaves the first out (a close from the phone, which has no one at
+    /// the Mac to ask about the terminal it is looking at).
+    public func closeWarning(for ids: [String], stops: Bool = true) -> String? {
+        let stops = !stops ? nil : Self.busyWarning(busy(among: ids).compactMap { tile in info(tile.id).map { (title: $0.title, reason: tile.reason) } })
+        let holds = Self.closeWarning(ids.compactMap { id in info(id).map { (title: $0.title, holds: tileHolds(id)) } })
+        let parts = [stops, holds].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    /// What Shut Down All Terminals says before it stops `count` terminals, `busy` of them in the
+    /// middle of something.
+    public nonisolated static func shutDownWarning(count: Int, busy: Int) -> String {
+        let one = count == 1
+        return "This stops \(one ? "the 1 terminal" : "all \(count) terminals") on the board, in every tab"
+            + (busy > 0 ? "; \(busy) \(busy == 1 ? "is" : "are") in the middle of something" : "") + ". "
+            + "\(one ? "Its tile and conversation" : "Their tiles and conversations") stay, and Resume All Terminals starts \(one ? "it" : "them") again."
     }
 
     /// A hold's end as the developer reads it.

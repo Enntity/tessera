@@ -26,6 +26,11 @@
   nowhere. The tile and its Needs-you row now say whose question or failure it is and what it
   says, and the row, ⌘J, triage and a notification open that session, not the terminal it
   reports to. Mark as Seen covers the failure too.
+- Closing a terminal that is in the middle of something asks first: one that is working, asking or
+  starting, or a shell with a program running in it. Undo brings back the tile and an agent's
+  conversation, not the process, and the question says so. Idle tiles close as before. Shut Down
+  All Terminals says how many it stops and how many of those are busy before it does, and leaves
+  the overseer running.
 
 - Antigravity app conversations show what they say and what they're doing. Tessera reads the
   app's `conversation_summaries.db` and each conversation's step store (Antigravity 2.36) instead
