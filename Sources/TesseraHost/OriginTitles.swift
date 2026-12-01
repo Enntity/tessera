@@ -38,15 +38,31 @@ enum OriginTitles {
 
     /// Codex: the `thread_name` column of `~/.codex/session_index.jsonl` (same store the watcher reads).
     static func codex(_ threadId: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
-        let file = home.appendingPathComponent(".codex/session_index.jsonl")
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
-        var title: String?
-        for line in text.split(separator: "\n") {
-            guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  record["id"] as? String == threadId else { continue }
-            if let name = record["thread_name"] as? String, !name.isEmpty { title = name }
+        codexIndex.titles(in: home.appendingPathComponent(".codex/session_index.jsonl").path)?[threadId]
+    }
+
+    private static let codexIndex = CodexIndex()
+
+    /// The index's thread names (the last one written for each thread), read again only when the
+    /// file changes: every bound Codex tile asks every few seconds, and the index runs to
+    /// thousands of lines.
+    private final class CodexIndex: @unchecked Sendable {
+        private let lock = NSLock()
+        private var read: [String: (stat: FileStat, titles: [String: String])] = [:]
+
+        func titles(in path: String) -> [String: String]? {
+            guard let stat = FileStat(path) else { return nil }
+            if let hit = lock.withLock({ read[path] }), hit.stat == stat { return hit.titles }
+            guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+            var titles: [String: String] = [:]
+            for line in text.split(separator: "\n") {
+                guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                      let id = record["id"] as? String, let name = record["thread_name"] as? String, !name.isEmpty else { continue }
+                titles[id] = name
+            }
+            lock.withLock { read = [path: (stat, titles)] }
+            return titles
         }
-        return title
     }
 
     /// Devin CLI: the `title` column of `sessions` in `~/.local/share/devin/cli/sessions.db`.

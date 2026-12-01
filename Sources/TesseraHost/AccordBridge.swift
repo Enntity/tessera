@@ -656,6 +656,10 @@ public final class AccordBridge {
         sessions?(projectedSessions)
     }
 
+    /// Made once: a formatter is costly to set up, and every agent report on the board is dated
+    /// on every refresh.
+    private static let reportTime = ISO8601DateFormatter()
+
     /// Shared sessions are view-only tiles. No shell command is inferred from remote text.
     static func project(_ board: [String: Any], nativeIDs: Set<String>, includeNativeHistory: Bool = false, lookback: TimeInterval = 36 * 3600, now: Date = Date()) -> [AgentAppSession] {
         let authority = board["authority"] as? String
@@ -683,7 +687,7 @@ public final class AccordBridge {
             let activity: TileActivity = state == "waiting" ? .idle : state == "blocked" ? .needsInput : state == "cancelled" ? .exited : TileActivity(rawValue: state) ?? .idle
             let at = Date(timeIntervalSince1970: (value["progressAt"] as? Double ?? 0) / 1000)
             let reported = [value["detail"] as? String, value["summary"] as? String, title].compactMap { $0 }.first { !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty } ?? title
-            let detail = source == "agent" ? "Agent report at \(ISO8601DateFormatter().string(from: at)): \(reported)" : reported
+            let detail = source == "agent" ? "Agent report at \(reportTime.string(from: at)): \(reported)" : reported
             let parent = value["parentSession"] as? [String:Any]
             let parentLink: String? = parent.flatMap { p in
                 guard let source=p["source"] as? String, let id=p["externalId"] as? String else { return nil }

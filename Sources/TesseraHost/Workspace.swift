@@ -996,7 +996,7 @@ public final class Workspace {
         return visited?.id
     }
 
-    /// Claude, Codex, and Enntity ZCode conversations open straight in their app; Tessera's transcript panel is only
+    /// Claude, Codex, Enntity ZCode and Antigravity conversations open straight in their app; Tessera's transcript panel is only
     /// for when that app isn't installed, or when asked for. (dsh's live page lives in the panel.)
     public func opensInApp(_ id: String) -> Bool { app(opening: id) != nil }
 
@@ -1709,10 +1709,28 @@ public final class Workspace {
         guard let colon = link.firstIndex(of: ":") else { return nil }
         let sessionId = String(link[link.index(after: colon)...])
         guard SessionResume.isSafeId(sessionId) else { return nil }
-        let candidates = [link] + terminals.filter { $0.value.sessionId == sessionId }.map(\.key)
-            + agents.sessions.filter { $0.value.session.resumeCommand?.split(separator: " ").contains(Substring(sessionId)) == true }.map(\.key)
+        let candidates = [link] + terminals.filter { $0.value.sessionId == sessionId }.map(\.key) + conversations(resuming: sessionId)
         return candidates.first { $0 != id && exists($0) && agents.session($0)?.flavor != .lloom }
     }
+
+    /// The app conversations whose resume command names `sessionId`. Putting the board together
+    /// asks this for every linked session, for every tile, so the words of every resume command
+    /// are indexed once and kept for the rest of this turn of the main queue (and dropped when
+    /// sessions come or go). A conversation's resume command never changes.
+    private func conversations(resuming sessionId: String) -> [String] {
+        let sessions = agents.sessions
+        if resumeIndex == nil {
+            var index: [Substring: [String]] = [:]
+            for (id, tile) in sessions {
+                for word in tile.session.resumeCommand?.split(separator: " ") ?? [] { index[word, default: []].append(id) }
+            }
+            resumeIndex = index
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.resumeIndex = nil } }
+        }
+        return resumeIndex?[Substring(sessionId)] ?? []
+    }
+
+    @ObservationIgnored private var resumeIndex: [Substring: [String]]?
 
     private func syncAgents() {
         let live = agents.sessions
@@ -1746,6 +1764,7 @@ public final class Workspace {
     }
 
     func agentsChanged() {
+        resumeIndex = nil
         syncAgents()
         if usage.codexRateLimits != agents.codexRateLimits { usage.codexRateLimits = agents.codexRateLimits }
     }

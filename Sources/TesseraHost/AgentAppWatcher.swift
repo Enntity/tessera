@@ -11,6 +11,9 @@ public struct AgentAppSession: Identifiable, Equatable, Sendable {
     public var cwd: String
     /// The deep link that opens it in its app (dsh has none: it opens in Tessera).
     public var openURL: URL?
+    /// Where its app has no such link, the path its row links to in the app's own list
+    /// (`AgentApp.conversationRow`): opening it presses that row.
+    public var openRow: String? = nil
     /// Shell command that continues this conversation in a terminal tile.
     public var resumeCommand: String?
     public var snapshot: ConversationSnapshot
@@ -257,8 +260,9 @@ final class TranscriptScanner: @unchecked Sendable {
     }
 
     /// A folder's entries, listed again only when the folder itself changes (an entry came or went).
-    private func list(_ dir: URL) -> [String] {
-        let path = dir.path
+    private func list(_ dir: URL) -> [String] { list(dir.path) }
+
+    private func list(_ path: String) -> [String] {
         listed.insert(path)
         guard let modified = FileStat(path)?.modified else { return [] }
         if let hit = listings[path], hit.modified == modified { return hit.names }
@@ -306,17 +310,18 @@ final class TranscriptScanner: @unchecked Sendable {
     /// Each top-level dsh session with recent activity. Logs are zstd JSONL; only newly appended
     /// frames are decoded on each pass.
     private func scanDsh(lookback: TimeInterval, now: Date) -> [AgentAppSession] {
-        let root = Self.dshHome.appendingPathComponent("sessions")
+        // Plain paths: this visits every session folder dsh has, on every scan.
+        let root = Self.dshHome.appendingPathComponent("sessions").path
         var out: [AgentAppSession] = []
         var seen: Set<String> = []
         for workspace in list(root) {
-            let wsURL = root.appendingPathComponent(workspace)
-            for session in list(wsURL) {
-                let dir = wsURL.appendingPathComponent(session)
+            let wsPath = root + "/" + workspace
+            for session in list(wsPath) {
+                let dir = wsPath + "/" + session
                 // A migrated session may hold several formats; the newest version is the live log.
                 let logs = list(dir).filter { $0.hasPrefix("session.v") && $0.hasSuffix(".jsonl.zstd") }
                 guard let log = logs.max(by: { Self.dshVersion($0) < Self.dshVersion($1) }) else { continue }
-                let path = dir.appendingPathComponent(log).path
+                let path = dir + "/" + log
                 guard let modified = FileStat(path)?.modified, now.timeIntervalSince(modified) < lookback else { continue }
                 seen.insert(path)
                 let tail = dshTails[path] ?? DshTail()
