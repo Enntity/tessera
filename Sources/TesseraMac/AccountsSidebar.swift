@@ -62,7 +62,7 @@ struct AccountsSidebar: View {
                                 if usage.configs.first(where: { $0.id == reading.id })?.kind == .claudePlan, usage.claudeChecksOn {
                                     Button("Stop Checking Plan Limits") { usage.setClaudeChecks(false) }
                                 }
-                                Button("Remove", role: .destructive) { usage.remove(id: reading.id) }
+                                Button("Remove", role: .destructive) { model.removeAccount(reading.id, named: reading.name) }
                             }
                     }
                     if usage.configs.count <= 1 {
@@ -113,9 +113,13 @@ struct AccountsSidebar: View {
 struct RemoteStatus: View {
     let server: HostServer
     @Environment(\.openSettings) private var openSettings
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        Button { openSettings() } label: {
+        Button {
+            model.settingsTab = .iPhone
+            openSettings()
+        } label: {
             HStack(spacing: Style.Space.gutter) {
                 Image(systemName: "iphone.radiowaves.left.and.right")
                     .font(Style.body)
@@ -143,6 +147,7 @@ struct RemoteStatus: View {
 extension AccountsSidebar {
     private func addAccount() {
         model.showAddAccount = true
+        model.settingsTab = .accounts
         openSettings()
     }
 }

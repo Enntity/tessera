@@ -1331,7 +1331,9 @@ public final class Workspace {
 
     /// Delete a schedule from a tile menu or the overseer panel.
     public func cancelSchedule(_ id: String) {
-        Task { await accord.cancelSchedule(id) }
+        Task {
+            if await !accord.cancelSchedule(id) { onNote?("Accord didn't delete that schedule: it is still running.") }
+        }
     }
 
     /// The tile an Accord address speaks from on this board, if any: a tile's own session, or the

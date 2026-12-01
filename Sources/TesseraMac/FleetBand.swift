@@ -27,7 +27,12 @@ struct FleetBand: View {
         .padding(.horizontal, Style.Space.gutter)
         .frame(height: Style.Metrics.strip)
         .chromeSurface(rule: .bottom)
-        .contextMenu { Button("Fleet Settings…") { openSettings() } }
+        .contextMenu {
+            Button("Fleet Settings…") {
+                model.settingsTab = .fleet
+                openSettings()
+            }
+        }
     }
 
     @ViewBuilder private func status(_ fleet: FleetService) -> some View {
@@ -106,6 +111,9 @@ struct FleetSettings: View {
                 Spacer()
                 if fleet.config != nil {
                     Button("Hide Fleet") {
+                        guard model.confirm("Hide the fleet?", "Tessera stops following this LLooM scheduler, forgets its address and "
+                                            + "deletes the admin key from your login Keychain. To see the fleet again, connect "
+                                            + "again with both.", button: "Hide Fleet") else { return }
                         fleet.disconnect()
                         url = ""
                         key = ""

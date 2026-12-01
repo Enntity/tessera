@@ -3,15 +3,23 @@ import SwiftUI
 import TesseraHost
 import TesseraKit
 
+/// The Settings window's tabs. What leads to Settings picks the one it is about first
+/// (`AppModel.settingsTab`): left to itself the window opens on whichever was last shown.
+enum SettingsTab: Hashable {
+    case accounts, machines, fleet, agents, iPhone, general
+}
+
 struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        TabView {
-            ProvidersSettings().tabItem { Label("Accounts", systemImage: "creditcard") }
-            MachinesSettings().tabItem { Label("Machines", systemImage: "server.rack") }
-            FleetSettings().tabItem { Label("Fleet", systemImage: AgentFlavor.lloom.symbol) }
-            AgentsSettings().tabItem { Label("Agents", systemImage: AgentFlavor.agentDesk.symbol) }
-            RemoteSettings().tabItem { Label("iPhone", systemImage: "iphone") }
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+        TabView(selection: Bindable(model).settingsTab) {
+            ProvidersSettings().tabItem { Label("Accounts", systemImage: "creditcard") }.tag(SettingsTab.accounts)
+            MachinesSettings().tabItem { Label("Machines", systemImage: "server.rack") }.tag(SettingsTab.machines)
+            FleetSettings().tabItem { Label("Fleet", systemImage: AgentFlavor.lloom.symbol) }.tag(SettingsTab.fleet)
+            AgentsSettings().tabItem { Label("Agents", systemImage: AgentFlavor.agentDesk.symbol) }.tag(SettingsTab.agents)
+            RemoteSettings().tabItem { Label("iPhone", systemImage: "iphone") }.tag(SettingsTab.iPhone)
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
         }
         .frame(width: 620, height: 520)
         // Native controls, in Tessera's type and colors rather than the system's.
@@ -53,7 +61,7 @@ struct ProvidersSettings: View {
                         if let budget = config.monthlyBudget {
                             Text("Budget $\(budget.formatted(.number.precision(.fractionLength(0))))").note()
                         }
-                        Button(role: .destructive) { usage.remove(id: config.id) } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { model.removeAccount(config.id, named: config.name) } label: { Image(systemName: "trash") }
                             .buttonStyle(.borderless)
                     }
                 }
@@ -148,7 +156,12 @@ struct RemoteSettings: View {
                             .textSelection(.enabled)
                         Spacer()
                         Button(revealCode ? "Hide" : "Show") { revealCode.toggle() }
-                        Button("New Code") { server.regenerateCode() }
+                        Button("New Code") {
+                            if model.confirm("Make a new pairing code?", "Every iPhone paired with this Mac stops connecting "
+                                             + "until it is paired again with the new code.", button: "New Code") {
+                                server.regenerateCode()
+                            }
+                        }
                     }
                     .padding(Style.Space.xs)
                 }

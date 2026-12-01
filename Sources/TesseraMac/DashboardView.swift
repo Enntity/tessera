@@ -430,6 +430,7 @@ struct MachineStrip: View {
                 if !hosts.isEmpty { Divider() }
                 Button("Other Host…") {
                     model.showAddMachine = true
+                    model.settingsTab = .machines
                     openSettings()
                 }
             } label: {
@@ -546,6 +547,12 @@ struct TabStrip: View {
                                 renaming = group.id
                             }
                             Button("Delete Tab", role: .destructive) {
+                                // An empty tab is only a name; one with tiles took filing to make.
+                                let tiles = members.filter(workspace.exists).count
+                                guard tiles == 0 || model.confirm("Delete the tab “\(group.name)”?",
+                                                                  "Its \(tiles == 1 ? "tile stays" : "\(tiles) tiles stay") on the board, under All. "
+                                                                  + "The tab is not kept: to have it back, make it and file them again.",
+                                                                  button: "Delete Tab") else { return }
                                 withAnimation(Style.Motion.standard) { workspace.deleteGroup(group.id) }
                             }
                         }

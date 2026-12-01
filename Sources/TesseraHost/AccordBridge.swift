@@ -480,10 +480,12 @@ public final class AccordBridge {
         await refreshSchedules()
     }
 
-    /// Delete a schedule, then re-list.
-    public func cancelSchedule(_ id: String) async {
-        _ = try? await request("schedule-cancel", args: ["id": id])
+    /// Delete a schedule, then re-list. False when Accord didn't take it.
+    @discardableResult
+    public func cancelSchedule(_ id: String) async -> Bool {
+        let done = (try? await request("schedule-cancel", args: ["id": id])) != nil
         await refreshSchedules()
+        return done
     }
 
     public func connectHost(_ host: String) async throws -> String {

@@ -95,7 +95,7 @@ struct TileMenu: View {
                     if workspace.accord.schedulePauseSupported {
                         Button(schedule.paused ? "Resume" : "Pause") { workspace.setSchedulePaused(schedule.id, paused: !schedule.paused) }
                     }
-                    Button("Delete", role: .destructive) { workspace.cancelSchedule(schedule.id) }
+                    Button("Delete", role: .destructive) { model.deleteSchedule(schedule) }
                     if schedule.id != tileSchedules.last?.id { Divider() }
                 }
             }

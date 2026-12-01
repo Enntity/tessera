@@ -94,6 +94,8 @@ final class AppModel {
     var privacyMode = Preferences.store.bool(forKey: "tessera.privacy") {
         didSet { Preferences.store.set(privacyMode, forKey: "tessera.privacy") }
     }
+    /// The tab Settings shows: set by what leads there, before it opens.
+    var settingsTab = SettingsTab.accounts
     /// The "connect an account" sheet in Settings; the sidebar's + opens it directly.
     var showAddAccount = false
     /// The "watch a machine" sheet in Settings → Machines.
@@ -299,6 +301,20 @@ final class AppModel {
         alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Settings and the sidebar: forgets an account, its key with it.
+    func removeAccount(_ id: String, named name: String) {
+        guard confirm("Remove \(name)?", "Tessera forgets this account and deletes its key from your login Keychain. "
+                      + "To see it again, connect it again with the key.", button: "Remove") else { return }
+        workspace.usage.remove(id: id)
+    }
+
+    /// A tile's menu and the overseer's panel: stops one of an agent's schedules for good.
+    func deleteSchedule(_ schedule: AccordSchedule) {
+        guard confirm("Delete this schedule?", "\(schedule.line)\n\nAccord stops running it, and Tessera can't bring it back: "
+                      + "the agent that made it would have to make it again.", button: "Delete") else { return }
+        workspace.cancelSchedule(schedule.id)
     }
 
     /// Brings closed tiles and hidden conversations back to their places (Undo, the toast, ⌘K's

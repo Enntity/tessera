@@ -292,7 +292,7 @@ struct OverseerPanel: View {
                                     Button(schedule.paused ? "Resume" : "Pause") { workspace.setSchedulePaused(schedule.id, paused: !schedule.paused) }
                                         .font(Style.caption)
                                 }
-                                Button("Delete") { workspace.cancelSchedule(schedule.id) }
+                                Button("Delete") { model.deleteSchedule(schedule) }
                                     .font(Style.caption)
                             }
                         }

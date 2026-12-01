@@ -40,6 +40,12 @@
   (With tool runs folded, as in the overseer's panel, it also follows a run that ends the list.)
 - Fixed: in ⌘K, Accord's results arriving a moment after the rest moved the highlight onto a
   different row. The highlight stays on the row it was on.
+- Removing an account, hiding the fleet and making a new pairing code ask first and say what goes
+  with them (the Keychain key; the saved address and key; every paired iPhone). Deleting an agent's
+  schedule asks too, and says so when Accord didn't delete it. Delete Tab asks when the tab has
+  tiles in it.
+- Fixed: "Other Host…", "Fleet Settings…", the accounts sidebar's + and the iPhone card opened
+  Settings on whichever tab was last shown. Each opens its own.
 
 - Antigravity app conversations show what they say and what they're doing. Tessera reads the
   app's `conversation_summaries.db` and each conversation's step store (Antigravity 2.36) instead
