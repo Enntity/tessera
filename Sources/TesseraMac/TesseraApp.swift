@@ -160,7 +160,7 @@ final class AppModel {
         }
         // UNUserNotificationCenter requires an app bundle; a bare `swift run` binary goes without.
         if Bundle.main.bundleIdentifier != nil, !Preferences.isDevelopmentCopy {
-            notifier = AttentionNotifier { [weak self] id in self?.open(id) }
+            notifier = AttentionNotifier { [weak self] id in self?.openWaiting(id) }
         }
         // The Dock badge and alerts follow the board's attention state.
         observe({ [weak self] in self?.workspace.state }) { [weak self] _ in self?.attentionChanged() }
@@ -178,7 +178,8 @@ final class AppModel {
         let waiting = workspace.state.needsInput.count
         let badge = waiting > 0 ? "\(waiting)" : nil
         if NSApp.dockTile.badgeLabel != badge { NSApp.dockTile.badgeLabel = badge }
-        notifier?.update(with: workspace.allTiles)
+        // A linked session is announced once, by the tile that carries it.
+        notifier?.update(with: workspace.taskTiles)
     }
 
     // MARK: Open, create, close
@@ -214,6 +215,13 @@ final class AppModel {
             // A docked tile is open where it is: the keyboard goes to it there.
             if workspace.expandedId == nil, workspace.dock.contains(id), keyView(id) != nil { keyboardDock = id }
         }
+    }
+
+    /// The lane, triage, ⌘J and notifications lead to what is waiting: the tile, or the linked
+    /// session it waits through (see `Workspace.waitingTarget`).
+    func openWaiting(_ id: String) {
+        let target = workspace.waitingTarget(id)
+        open(target.id, inApp: target.inApp)
     }
 
     /// Where the app's window goes when tile `id` opens in its app (AppKit screen coordinates).
@@ -526,7 +534,7 @@ final class AppModel {
 
     /// The HUD counters and ⌘J: opens the next of `ids` in the order they are visited.
     func jump(to ids: Set<String>) {
-        if let id = workspace.next(in: ids) { open(id) }
+        if let id = workspace.next(in: ids) { openWaiting(id) }
     }
 
     /// ⌃Tab: back to the tile opened before this one, and again to return. Like ⌘[ ⌘], it stays in

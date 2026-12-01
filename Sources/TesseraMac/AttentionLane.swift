@@ -132,7 +132,7 @@ struct LaneCard<Line: View, Footer: View>: View {
             let hovering = hovering || model.debugHover == id
             #endif
             VStack(alignment: .leading, spacing: 0) {
-                Button { model.open(id) } label: {
+                Button { model.openWaiting(id) } label: {
                     VStack(alignment: .leading, spacing: Style.Space.xxs) {
                         HStack(spacing: Style.Space.xs) {
                             FlavorGlyph(info.flavor)

@@ -269,13 +269,13 @@ public final class Workspace {
 
     // MARK: Tiles
 
+    /// The tile's own state, before what its linked sessions add to it.
+    private func ownInfo(_ id: String) -> TileInfo? {
+        terminals[id]?.info ?? browsers[id]?.info ?? agents.session(id).map(agentInfo)
+    }
+
     public func info(_ id: String) -> TileInfo? {
-        var info: TileInfo
-        if let t = terminals[id] { info = t.info } else if let b = browsers[id] { info = b.info } else if let a = agents.session(id) {
-            info = agentInfo(a)
-        } else {
-            return nil
-        }
+        guard var info = ownInfo(id) else { return nil }
         // Agent terminals take their title from the origin: the bound session's own store when
         // one is known, else what the program itself last set (OSC). Tessera names (customTitle)
         // apply only to shell and custom flavors, and Accord records never title them.
@@ -285,12 +285,14 @@ public final class Workspace {
         }
         info.summary = accord.summaries[id] ?? steward.summaries[id]?.summary
         info.needs = steward.summaries[id]?.needs ?? steward.brief?.attention.first { $0.id == id }?.why
-        let children = relatedSessions(id)
-        if let waiting = children.first(where: { agentInfo($0).activity == .needsInput }) {
-            info.activity = .needsInput
-            info.needs = waiting.snapshot.detail ?? waiting.title
-            info.attention = true
-        } else if children.contains(where: { agentInfo($0).activity == .working }), ![TileActivity.needsInput,.failed].contains(info.activity) {
+        // A linked session is not on the board itself: its question or unseen failure shows here,
+        // in the line the lane and the tile read, and is new for as long as it is new there.
+        let children = relatedSessions(id).map(agentInfo)
+        if let waiting = children.waiting(behind: info.activity) {
+            info.activity = waiting.activity
+            info.detail = waiting.lineForParent
+            info.attention = waiting.attention
+        } else if children.contains(where: { $0.activity == .working }), ![TileActivity.needsInput,.failed].contains(info.activity) {
             info.activity = .working
         }
         if info.needs?.isEmpty == true { info.needs = nil }
@@ -809,8 +811,10 @@ public final class Workspace {
     /// another tab, the view goes to All.
     public func select(_ id: String) {
         guard exists(id) else { return }
-        if !visibleIds.contains(id) { query = BoardQuery() }
-        if !visibleIds.contains(id) { filter = .all }
+        // A linked session is on show where its parent is.
+        let shown = linkedConversation(id) ?? id
+        if !visibleIds.contains(shown) { query = BoardQuery() }
+        if !visibleIds.contains(shown) { filter = .all }
         selectedId = id
     }
 
@@ -965,6 +969,8 @@ public final class Workspace {
         guard let id = expandedId else { return }
         expandedId = nil
         setViewed(id, isOnShow(id))
+        // A linked session leaves the board with its panel: its parent is where the user was.
+        if selectedId == id, let parent = linkedConversation(id) { selectedId = parent }
         reconcileSelection()
     }
 
@@ -980,16 +986,27 @@ public final class Workspace {
     public func terminalAsking(_ id: String) -> Bool { terminals[id]?.info.activity == .needsInput }
 
     /// Takes a tile out of what needs the user without answering it (Mark as Seen, Dismiss): its
-    /// result counts as seen, its question as set aside until the next one. A question one of
-    /// its linked sessions asks is set aside with it.
+    /// result counts as seen, its question as set aside until the next one. What one of its
+    /// linked sessions asks or failed with goes with it.
     public func dismiss(_ id: String) {
         acknowledge(id)
         desk.setAside(id)
         terminals[id]?.dismissQuestion()
         if agents.sessions[id] != nil { agentDismissed[id] = Date() }
-        for child in relatedSessions(id) where agentInfo(child).activity == .needsInput {
+        for child in relatedSessions(id) where [TileActivity.needsInput, .failed].contains(agentInfo(child).activity) {
             dismiss(child.id)
         }
+    }
+
+    /// Where "take me to what is waiting" leads for a tile (the lane, ⌘J, a notification): the
+    /// linked session it waits through, or a linked session that is itself what waits, in its own
+    /// panel (`inApp` false: opened as a tile it leads to its parent); otherwise the tile, opened
+    /// as it always is.
+    public func waitingTarget(_ id: String) -> (id: String, inApp: Bool) {
+        if let own = ownInfo(id), let child = relatedSessions(id).map(agentInfo).waiting(behind: own.activity) {
+            return (child.id, false)
+        }
+        return (id, linkedConversation(id) == nil)
     }
 
     private func setViewed(_ id: String, _ viewed: Bool) {

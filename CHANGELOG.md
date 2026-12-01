@@ -21,6 +21,11 @@
   state reads in words in a tile's menu, and opening one from there behaves like any other open.
   Notifications say "failed", not "is failed"; triage answer keys show their number once; the
   Accessibility line in Settings follows System Settings when you come back.
+- Fixed: a question from a session linked to a tile (a job it started, a conversation reporting to
+  it) showed on the tile as "Waiting for an answer" with nothing asked, and a failed one showed
+  nowhere. The tile and its Needs-you row now say whose question or failure it is and what it
+  says, and the row, ⌘J, triage and a notification open that session, not the terminal it
+  reports to. Mark as Seen covers the failure too.
 
 - Antigravity app conversations show what they say and what they're doing. Tessera reads the
   app's `conversation_summaries.db` and each conversation's step store (Antigravity 2.36) instead
