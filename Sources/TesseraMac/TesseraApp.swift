@@ -185,8 +185,7 @@ final class AppModel {
         let waiting = workspace.state.calling
         let badge = waiting > 0 ? "\(waiting)" : nil
         if NSApp.dockTile.badgeLabel != badge { NSApp.dockTile.badgeLabel = badge }
-        // A linked session is announced once, by the tile that carries it.
-        notifier?.update(with: workspace.taskTiles)
+        notifier?.update(with: workspace.announcedTiles)
     }
 
     // MARK: Open, create, close
@@ -317,7 +316,7 @@ final class AppModel {
 
     /// A tile's menu and the overseer's panel: stops one of an agent's schedules for good.
     func deleteSchedule(_ schedule: AccordSchedule) {
-        guard confirm("Delete this schedule?", "\(schedule.line)\n\nAccord stops running it, and Tessera can't bring it back: "
+        guard confirm("Delete this schedule?", "\(schedule.line.preview(200))\n\nAccord stops running it, and Tessera can't bring it back: "
                       + "the agent that made it would have to make it again.", button: "Delete") else { return }
         workspace.cancelSchedule(schedule.id)
     }
@@ -375,10 +374,12 @@ final class AppModel {
         case .markAllSeen: ids.forEach(workspace.dismiss)
         case .restartFailed: ids.forEach(workspace.restart)
         case .shutDownAll:
-            // One chord stops every agent in every tab: it says so first.
-            guard !ids.isEmpty, confirm(ids.count == 1 ? "Shut down 1 terminal?" : "Shut down \(ids.count) terminals?",
-                                        Workspace.shutDownWarning(count: ids.count, busy: workspace.busyTerminals(among: ids).count),
-                                        button: "Shut Down") else { return }
+            // One chord stops every agent in every tab: it says so first. (Terminals that have
+            // already ended are only marked shut down: there is nothing in them to stop.)
+            let running = ids.filter { workspace.terminals[$0]?.isRunning == true }
+            guard running.isEmpty || confirm(running.count == 1 ? "Shut down 1 terminal?" : "Shut down \(running.count) terminals?",
+                                             Workspace.shutDownWarning(count: running.count, busy: workspace.busyTerminals(among: running).count),
+                                             button: "Shut Down") else { return }
             ids.forEach(workspace.shutDown)
         case .resumeAll: ids.forEach(workspace.resume)
         }

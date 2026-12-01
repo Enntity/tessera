@@ -481,7 +481,6 @@ public final class AccordBridge {
     }
 
     /// Delete a schedule, then re-list. False when Accord didn't take it.
-    @discardableResult
     public func cancelSchedule(_ id: String) async -> Bool {
         let done = (try? await request("schedule-cancel", args: ["id": id])) != nil
         await refreshSchedules()

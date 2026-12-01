@@ -23,9 +23,9 @@
   Accessibility line in Settings follows System Settings when you come back.
 - Fixed: a question from a session linked to a tile (a job it started, a conversation reporting to
   it) showed on the tile as "Waiting for an answer" with nothing asked, and a failed one showed
-  nowhere. The tile and its Needs-you row now say whose question or failure it is and what it
-  says, and the row, ⌘J, triage and a notification open that session, not the terminal it
-  reports to. Mark as Seen covers the failure too.
+  nowhere. The tile and its Needs-you row now say whose question it is and what it asks, and the
+  row, ⌘J, triage and a notification open that session, not the terminal it reports to. A linked
+  session that failed gets a row of its own under Failed until you have seen it.
 - Closing a terminal that is in the middle of something asks first: one that is working, asking or
   starting, or a shell with a program running in it. Undo brings back the tile and an agent's
   conversation, not the process, and the question says so. Idle tiles close as before. Shut Down

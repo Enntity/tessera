@@ -165,7 +165,7 @@ public final class Workspace {
     public func start() {
         restore()
         observe({ [weak self] in
-            let tiles = self?.taskTiles ?? []
+            let tiles = self?.queueTiles ?? []
             let board = self?.boardTiles ?? []
             var state = BoardState(tiles)
             // The overseer counts where it waits (asking, failed: the lane and ⌘J lead to it) —
@@ -294,13 +294,13 @@ public final class Workspace {
         }
         info.summary = accord.summaries[id] ?? steward.summaries[id]?.summary
         info.needs = steward.summaries[id]?.needs ?? steward.brief?.attention.first { $0.id == id }?.why
-        // A linked session is not on the board itself: its question or unseen failure shows here,
-        // in the line the lane and the tile read, and is new for as long as it is new there.
+        // A linked session is not on the board itself: its question shows here, in the line the
+        // lane and the tile read, and is new for as long as it is new there.
         let children = relatedSessions(id).map(agentInfo)
-        if let waiting = children.waiting(behind: info.activity) {
-            info.activity = waiting.activity
-            info.detail = waiting.lineForParent
-            info.attention = waiting.attention
+        if let asking = children.asking(behind: info.activity) {
+            info.activity = .needsInput
+            info.detail = asking.lineForParent
+            info.attention = asking.attention
         } else if children.contains(where: { $0.activity == .working }), ![TileActivity.needsInput,.failed].contains(info.activity) {
             info.activity = .working
         }
@@ -326,6 +326,26 @@ public final class Workspace {
     public var allTiles: [TileInfo] { order.compactMap(info) }
     public var taskIDs: [String] { order.filter { linkedConversation($0) == nil } }
     public var taskTiles: [TileInfo] { taskIDs.compactMap(info) }
+
+    /// What the Needs-you queue is built from: the tasks, and linked sessions whose failure is
+    /// unseen. A linked session's question shows on the tile it reports to; its failure can't (a
+    /// failed tile is a terminal whose program ended, with Restart offered everywhere), so it
+    /// stands in the queue as itself.
+    public var queueTiles: [TileInfo] {
+        order.compactMap { id in
+            guard linkedConversation(id) != nil else { return info(id) }
+            return agents.session(id).map(agentInfo).flatMap { $0.activity == .failed && $0.isUnseen ? $0 : nil }
+        }
+    }
+
+    /// What a notification can be about: every tile and linked session, as itself. A tile showing
+    /// a linked session's question leaves the announcing to that session.
+    public var announcedTiles: [TileInfo] { allTiles.filter { askingChild(of: $0.id) == nil } }
+
+    /// The linked session whose question tile `id` shows as its own, if it shows one.
+    private func askingChild(of id: String) -> TileInfo? {
+        ownInfo(id).flatMap { relatedSessions(id).map(agentInfo).asking(behind: $0.activity) }
+    }
 
     /// The board's tiles for counting and display: every task but the overseer, which lives in
     /// its own panel, not the grid. (`state`'s waiting sets still include it — the lane and ⌘J
@@ -824,8 +844,11 @@ public final class Workspace {
         guard exists(id) else { return }
         // A linked session is on show where its parent is.
         let shown = linkedConversation(id) ?? id
-        if !tabIds.contains(shown) { filter = groups.group(of: shown).map { .group($0.id) } ?? .all }
-        if !visibleIds.contains(shown) { query = BoardQuery() }
+        // (The overseer is in no tab and never on the board: nothing has to change to show it.)
+        if shown != overseerId {
+            if !tabIds.contains(shown) { filter = groups.group(of: shown).map { .group($0.id) } ?? .all }
+            if !visibleIds.contains(shown) { query = BoardQuery() }
+        }
         selectedId = id
     }
 
@@ -997,26 +1020,23 @@ public final class Workspace {
     public func terminalAsking(_ id: String) -> Bool { terminals[id]?.info.activity == .needsInput }
 
     /// Takes a tile out of what needs the user without answering it (Mark as Seen, Dismiss): its
-    /// result counts as seen, its question as set aside until the next one. What one of its
-    /// linked sessions asks or failed with goes with it.
+    /// result counts as seen, its question as set aside until the next one. A linked session's
+    /// question it was showing is set aside with it (another one's, not yet shown, shows next).
     public func dismiss(_ id: String) {
+        let shown = askingChild(of: id)?.id
         acknowledge(id)
         desk.setAside(id)
         terminals[id]?.dismissQuestion()
         if agents.sessions[id] != nil { agentDismissed[id] = Date() }
-        for child in relatedSessions(id) where [TileActivity.needsInput, .failed].contains(agentInfo(child).activity) {
-            dismiss(child.id)
-        }
+        if let shown { dismiss(shown) }
     }
 
     /// Where "take me to what is waiting" leads for a tile (the lane, ⌘J, a notification): the
-    /// linked session it waits through, or a linked session that is itself what waits, in its own
-    /// panel (`inApp` false: opened as a tile it leads to its parent); otherwise the tile, opened
-    /// as it always is.
+    /// linked session whose question it shows, or a linked session that is itself what waits, in
+    /// its own panel (`inApp` false: opened as a tile it leads to its parent); otherwise the
+    /// tile, opened as it always is.
     public func waitingTarget(_ id: String) -> (id: String, inApp: Bool) {
-        if let own = ownInfo(id), let child = relatedSessions(id).map(agentInfo).waiting(behind: own.activity) {
-            return (child.id, false)
-        }
+        if let child = askingChild(of: id) { return (child.id, false) }
         return (id, linkedConversation(id) == nil)
     }
 
@@ -1031,9 +1051,9 @@ public final class Workspace {
     /// The user is on the selection unless `on` says otherwise (the overseer, while its panel
     /// shows: it is never selected); on a linked session, they are on the tile it reports to.
     public func next(in ids: Set<String>, on: String? = nil) -> String? {
-        let at = (on ?? selectedId).map { linkedConversation($0) ?? $0 }
+        let at = on ?? selectedId, parent = at.flatMap(linkedConversation)
         // Opened, the tile last visited may have stopped waiting: it is passed as it was then.
-        let current = visited?.id == at ? visited : at.flatMap(info)
+        let current = visited.flatMap { [at, parent].contains($0.id) ? $0 : nil } ?? (parent ?? at).flatMap(info)
         visited = ids.compactMap(info).next(after: current).flatMap(info)
         return visited?.id
     }
@@ -1544,7 +1564,8 @@ public final class Workspace {
     /// what Undo does and doesn't bring back. Nil when none is.
     nonisolated static func busyWarning(_ tiles: [(title: String, reason: String)]) -> String? {
         guard !tiles.isEmpty else { return nil }
-        let named = tiles.prefix(4).map { "\($0.title) is \($0.reason)" }
+        // (A terminal's title is its program's to set: it is kept to a line's worth here.)
+        let named = tiles.prefix(4).map { "\($0.title.preview(60)) is \($0.reason)" }
         let rest = tiles.count > named.count ? ["and \(tiles.count - named.count) more"] : []
         let one = tiles.count == 1
         return (named + rest).joined(separator: "; ") + ". Closing stops \(one ? "it" : "them"). "
@@ -1765,6 +1786,10 @@ public final class Workspace {
     private func stewardDigests() -> [Steward.Digest] {
         let now = Date()
         return allTiles.filter { $0.flavor != .agentDesk }.map { tile in
+            // A linked session's words stay its own (its digest is kept from Accord): the tile's
+            // digest says what the tile itself says.
+            var tile = tile
+            tile.detail = ownInfo(tile.id)?.detail
             let text: String
             if let t = terminals[tile.id] {
                 text = t.terminal.screenTail(t.terminal.rows).joined(separator: "\n").trimmingCharacters(in: .newlines)

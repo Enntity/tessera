@@ -189,8 +189,8 @@ public struct TileInfo: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
-    /// What a tile says when it waits through this linked session (see `waiting(behind:)`): whose
-    /// question or failure it is, then its words.
+    /// What a tile says when it shows this linked session's question (see `asking(behind:)`):
+    /// whose it is, then its words.
     public var lineForParent: String { "\(title.preview(40)): \(reason)" }
 
     /// Attention in a state that still wants the user; a tile that went back to work has moved on.
@@ -340,13 +340,11 @@ public extension Sequence where Element == TileInfo {
     /// The tiles waiting on the user, in the order they are visited.
     func attentionQueue() -> [TileInfo] { filter(\.needsUser).visitOrder() }
 
-    /// Of a tile's linked sessions (these), the one it waits through, `own` being what the tile
-    /// itself is doing: one that asks, else one whose failure is unseen. A tile that asks or has
-    /// failed itself keeps its own words until that is dealt with.
-    func waiting(behind own: TileActivity) -> TileInfo? {
-        if own == .needsInput { return nil }
-        if let asking = first(where: { $0.activity == .needsInput }) { return asking }
-        return own == .failed ? nil : first { $0.activity == .failed && $0.attention }
+    /// Of a tile's linked sessions (these), the one whose question it shows as its own, `own`
+    /// being what the tile itself is doing. A tile that asks itself keeps its own words: they are
+    /// what typing into it answers.
+    func asking(behind own: TileActivity) -> TileInfo? {
+        own == .needsInput ? nil : first { $0.activity == .needsInput }
     }
 
     /// The next of these tiles to visit, given the tile the user is on (nil: none): the first, or

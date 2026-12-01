@@ -8,7 +8,8 @@ import TesseraKit
 struct CommandPalette: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
-    /// The highlighted row, by id (see `selectionIndex`): nil is the first.
+    /// The highlighted row, by id (see `selectionIndex`): the first row of what a query shows at
+    /// once, so that rows arriving above it later don't take the highlight.
     @State private var selected: String?
     @FocusState private var focused: Bool
 
@@ -46,15 +47,18 @@ struct CommandPalette: View {
                         .padding(Style.Space.s)
                     }
                     .frame(maxHeight: Style.Metrics.palette.height)
-                    .onChange(of: selected) { _, id in proxy.scrollTo(id) }
+                    .onChange(of: selected) { _, id in if let id { proxy.scrollTo(id) } }
                 }
             }
             .frame(width: Style.Metrics.palette.width)
             .overlaySurface()
             .padding(.top, Style.Metrics.paletteTop)
         }
-        .onAppear { focused = true }
-        .onChange(of: query) { _, _ in selected = nil }
+        .onAppear {
+            focused = true
+            selected = ids.first
+        }
+        .onChange(of: query) { _, typed in selected = model.paletteItems(typed).first?.id }
         .task(id:query) {
             try? await Task.sleep(nanoseconds:250_000_000)
             guard !Task.isCancelled, model.paletteMode != .url else { return }

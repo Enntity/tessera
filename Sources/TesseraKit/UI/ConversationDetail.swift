@@ -134,7 +134,8 @@ public struct ConversationDetail: View {
                 .frame(maxWidth: .infinity)
             }
             .onAppear { proxy.scrollTo(Row.endID, anchor: .bottom) }
-            .onChange(of: snapshot?.items.last?.id) { _, _ in
+            // The last item, and how much it says: a message can grow in place.
+            .onChange(of: snapshot?.items.last.map { "\($0.id) \($0.text.count)" }) { _, _ in
                 if following { withAnimation(Style.Motion.standard) { proxy.scrollTo(Row.endID, anchor: .bottom) } }
             }
             // A new item pushes the end off screen too, until the list has followed it there: only
