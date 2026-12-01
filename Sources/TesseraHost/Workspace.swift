@@ -660,8 +660,15 @@ public final class Workspace {
     }
 
     public func move(_ id: String, before target: String) {
-        guard id != target, let from = order.firstIndex(of: id) else { return }
-        boardSort = .manual
+        guard id != target, order.contains(id) else { return }
+        // Dragging makes the order the user's own, starting from the one on screen: the stored
+        // order was never shown while the board sorted itself, and switching to it would move
+        // every tile at once.
+        if boardSort != .manual {
+            order = Self.taskOrder(order, recent: recentlyUsed, activity: arrivalActivity)
+            boardSort = .manual
+        }
+        guard let from = order.firstIndex(of: id) else { return }
         order.remove(at: from)
         let to = order.firstIndex(of: target) ?? order.endIndex
         order.insert(id, at: to)
@@ -878,7 +885,9 @@ public final class Workspace {
     /// Opens a tile: zoomed open on the board, or, for a Claude, Codex, or Enntity ZCode conversation whose app is
     /// installed, straight in that app, placed at `rect` (AppKit screen coordinates). `inApp: false`
     /// keeps such a conversation in Tessera, as its transcript. An id not on the board opens nothing.
-    public func open(_ id: String, inApp: Bool = true, nativeAt rect: CGRect? = nil) {
+    /// `paging` (⌘[ ⌘] and the arrows with a tile open) leaves "Recently opened" as it is: moving
+    /// each tile paged to up to the front would turn the next step back to where it came from.
+    public func open(_ id: String, inApp: Bool = true, nativeAt rect: CGRect? = nil, paging: Bool = false) {
         guard exists(id) else { return }
         // A LLooM job opens the conversation of the agent reporting it, when that is on the board.
         if inApp, let conversation = linkedConversation(id) {
@@ -886,9 +895,11 @@ public final class Workspace {
             return open(conversation, inApp: true, nativeAt: rect)
         }
         opened.note(id)
-        recentlyUsed.removeAll { $0 == id }; recentlyUsed.insert(id,at:0)
-        recentlyUsed = Array(recentlyUsed.prefix(200))
-        Preferences.store.set(recentlyUsed,forKey:"tessera.recentTasks")
+        if !paging {
+            recentlyUsed.removeAll { $0 == id }; recentlyUsed.insert(id,at:0)
+            recentlyUsed = Array(recentlyUsed.prefix(200))
+            Preferences.store.set(recentlyUsed,forKey:"tessera.recentTasks")
+        }
         if app(opening: id, inApp: inApp) != nil {
             collapse()
             select(id)

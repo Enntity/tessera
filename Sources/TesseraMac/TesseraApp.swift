@@ -205,12 +205,12 @@ final class AppModel {
     /// Opens a tile: in place on the board, or for a Claude or Codex conversation, straight in its
     /// app, landing where the opened tile would have. `inApp: false` shows such a conversation's
     /// transcript in Tessera instead. (Opening anything leaves triage.)
-    func open(_ id: String, inApp: Bool = true) {
+    func open(_ id: String, inApp: Bool = true, paging: Bool = false) {
         // The overseer's tile never expands: everywhere it can be opened from lands in its panel.
         if id == workspace.overseerId { openOverseer(); return }
         showTriage = false
         act(Style.Motion.zoom) {
-            workspace.open(id, inApp: inApp, nativeAt: appRect(for: id))
+            workspace.open(id, inApp: inApp, nativeAt: appRect(for: id), paging: paging)
             // A docked tile is open where it is: the keyboard goes to it there.
             if workspace.expandedId == nil, workspace.dock.contains(id), keyView(id) != nil { keyboardDock = id }
         }
@@ -519,7 +519,7 @@ final class AppModel {
                 workspace.prepareToOpen(ids[i])
                 return workspace.select(ids[i])
             }
-            if !workspace.dock.contains(ids[i]) { return open(ids[i], inApp: false) }
+            if !workspace.dock.contains(ids[i]) { return open(ids[i], inApp: false, paging: true) }
             from = i
         }
     }

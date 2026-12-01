@@ -33,7 +33,7 @@ final class AttentionNotifier: NSObject, UNUserNotificationCenterDelegate {
         for tile in waiting where !notified.contains(tile.id) {
             notified.insert(tile.id)
             let content = UNMutableNotificationContent()
-            content.title = tile.activity == .needsInput ? "\(tile.title) needs you" : "\(tile.title) is \(tile.activity.label.lowercased())"
+            content.title = tile.activity == .needsInput ? "\(tile.title) needs you" : tile.activity == .failed ? "\(tile.title) failed" : "\(tile.title) is \(tile.activity.label.lowercased())"
             content.body = tile.detail ?? tile.subtitle
             content.userInfo = ["tile": tile.id]
             content.sound = tile.activity == .needsInput ? .default : nil

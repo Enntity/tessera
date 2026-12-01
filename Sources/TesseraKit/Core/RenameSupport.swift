@@ -64,7 +64,7 @@ public enum RenameSupport: Equatable, Sendable {
             case .claudeDesktop:
                 return refuse("Claude app conversations have no supported way to rename them")
             case .zcodeDesktop:
-                return refuse("Enntity ZCode sessions can't be renamed yet")
+                return refuse("Enntity ZCode sessions have no supported way to rename them")
             case .antigravityDesktop:
                 return refuse("Antigravity app conversations have no supported way to rename them")
             default:

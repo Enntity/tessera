@@ -150,7 +150,7 @@ struct TriageView: View {
                 QuickAnswers(id: info.id)
             } else if info.activity == .needsInput, info.flavor == .agentDesk, let options = desk.choices(for: info.id) {
                 ForEach(Array(options.enumerated()), id: \.offset) { i, option in
-                    keyButton("\(i + 1) \(option)", key: "\(i + 1)", color: Style.amber) {
+                    keyButton(option, key: "\(i + 1)", color: Style.amber) {
                         desk.respond(info.id, with: option)
                     }
                 }

@@ -5,7 +5,7 @@ public struct BoardQuery: Equatable, Sendable {
     /// A filter chip: what a tile is doing (a state), or what it is (a kind).
     public enum Chip: String, CaseIterable, Identifiable, Sendable {
         case needsYou, working
-        case terminals, claude, codex, dsh, zcode, jobs, web
+        case terminals, claude, codex, dsh, zcode, antigravity, jobs, web
 
         public var id: String { rawValue }
 
@@ -14,7 +14,7 @@ public struct BoardQuery: Equatable, Sendable {
             switch self {
             case .needsYou: .needsInput
             case .working: .working
-            case .terminals, .claude, .codex, .dsh, .zcode, .jobs, .web: nil
+            case .terminals, .claude, .codex, .dsh, .zcode, .antigravity, .jobs, .web: nil
             }
         }
 
@@ -27,6 +27,7 @@ public struct BoardQuery: Equatable, Sendable {
             case .codex: .codexDesktop
             case .dsh: .dsh
             case .zcode: .zcodeDesktop
+            case .antigravity: .antigravityDesktop
             case .jobs: .lloom
             case .web: .web
             }
@@ -53,6 +54,7 @@ public struct BoardQuery: Equatable, Sendable {
             case .codex: tile.flavor == .codex || tile.flavor == .codexDesktop
             case .dsh: tile.flavor == .dsh
             case .zcode: tile.flavor == .zcodeDesktop
+            case .antigravity: tile.flavor == .antigravity || tile.flavor == .antigravityDesktop
             case .jobs: tile.flavor == .lloom
             case .web: tile.kind == .browser
             }

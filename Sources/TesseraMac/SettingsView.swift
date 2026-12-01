@@ -233,6 +233,9 @@ struct GeneralSettings: View {
                         }
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    trusted = WindowPlacer.isTrusted
+                }
                 Stepper("Show sessions active in the last \(Int(workspace.agents.lookback / 3600)) hours",
                         value: Binding(get: { workspace.agents.lookback / 3600 }, set: { workspace.agents.lookback = $0 * 3600 }),
                         in: AgentAppWatcher.lookbackHours, step: 6)

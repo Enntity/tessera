@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Opening an Antigravity card selects that conversation in Antigravity. The app has no link to a
+  conversation, so Tessera presses the conversation's row in Antigravity's own sidebar through
+  Accessibility (the same access window placement uses; Settings ▸ General ▸ Agent apps). The
+  first selection takes about two seconds while Antigravity builds its list for Tessera; resting
+  the pointer on a card, or moving the selection to it, starts that early, and going through
+  several cards is immediate. When it can't be done the board says why: no Accessibility access,
+  or a conversation Antigravity doesn't list in its sidebar.
+- The board costs less while it sits. Codex titles, Accord reports, redaction for the steward and
+  session-id checks each repeated work every few seconds that is now done once.
+- Fixed: the first drag on a board sorted by recent use rearranged every tile, because the board
+  switched to a stored order it had never shown. Dragging now starts from the order on screen.
+- Fixed: with a tile open, ⌘] went back and forth between two tiles. Paging no longer moves each
+  tile paged to up to the front of a board sorted by recent use.
+- Fixed: going from one open tile to another with a double-click, the second click landed in the
+  new panel or closed it.
+- An Antigravity chip filters the app's conversations and `agy` terminals. A related session's
+  state reads in words in a tile's menu, and opening one from there behaves like any other open.
+  Notifications say "failed", not "is failed"; triage answer keys show their number once; the
+  Accessibility line in Settings follows System Settings when you come back.
+
 - Antigravity app conversations show what they say and what they're doing. Tessera reads the
   app's `conversation_summaries.db` and each conversation's step store (Antigravity 2.36) instead
   of its summary protobuf. Cards show your messages, the agent's replies, its tool runs (by the
@@ -11,8 +31,7 @@
   conversations take their first message as a title. Conversations the `agy` CLI ran, and
   subagents' runs, no longer get cards of their own: a CLI conversation is its tile's, and a
   subagent belongs to the conversation that started it. A store caught mid-write keeps the last
-  reading instead of dropping the cards. The app still has no link to a single conversation, so
-  opening a card brings Antigravity forward.
+  reading instead of dropping the cards.
 - `agy` tiles bind and resume conversations named with `-r` or `--resume` (agy 1.5's aliases for
   `--conversation`), and a signed-out `agy`'s login chooser shows as waiting on you, not idle.
 - Tabs keep themselves. Work an agent starts goes in the tab of the session that started it, and

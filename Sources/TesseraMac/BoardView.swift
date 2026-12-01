@@ -76,7 +76,7 @@ struct BoardView: View {
                         .transition(ExpandedPanel.zoom(from: model.tileFrame(id), board: board, in: area))
                         .id(id)
                         .zIndex(11)
-                    DoubleClickShield().zIndex(12)
+                    DoubleClickShield().id(id).zIndex(12)
                 }
             }
             .onChange(of: board, initial: true) { _, frame in model.boardFrame = frame }
@@ -235,7 +235,7 @@ struct TileView: View {
                     Divider()
                     Menu {
                         ForEach(related) { child in
-                            Button("\(child.title) · \(child.snapshot.activity.rawValue)") { workspace.open(child.id,inApp:false) }
+                            Button("\(child.title) · \(child.snapshot.activity.label)") { model.open(child.id, inApp: false) }
                         }
                     } label: {
                         HStack {
