@@ -38,6 +38,8 @@
 - A live transcript no longer jumps to the bottom on every new line while you are scrolled up
   reading. It follows only while its end is on screen; otherwise a Latest button takes you back.
   (With tool runs folded, as in the overseer's panel, it also follows a run that ends the list.)
+- Fixed: in ⌘K, Accord's results arriving a moment after the rest moved the highlight onto a
+  different row. The highlight stays on the row it was on.
 
 - Antigravity app conversations show what they say and what they're doing. Tessera reads the
   app's `conversation_summaries.db` and each conversation's step store (Antigravity 2.36) instead

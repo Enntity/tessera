@@ -367,6 +367,16 @@ public extension Array where Element == String {
         isEmpty ? nil : Swift.min(Swift.max(index, 0), count - 1)
     }
 
+    /// A list's selection is kept by row, not by place: where row `id` is among these now, or the
+    /// first when it is gone or nothing is picked. Rows arriving above it (search results coming
+    /// in) don't move the highlight onto another row.
+    func selectionIndex(of id: String?) -> Int { id.flatMap(firstIndex(of:)) ?? 0 }
+
+    /// The row `step` rows from the selected one, stopping at the ends; nil in an empty list.
+    func selection(moving id: String?, by step: Int) -> String? {
+        isEmpty ? nil : self[Swift.min(Swift.max(selectionIndex(of: id) + step, 0), count - 1)]
+    }
+
     /// Moving through the queue by hand, wrapping at the ends (next/previous).
     func triageIndex(from index: Int, by step: Int) -> Int {
         guard !isEmpty else { return 0 }

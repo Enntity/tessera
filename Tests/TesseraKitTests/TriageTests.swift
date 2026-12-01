@@ -42,6 +42,21 @@ final class AttentionQueueTests: XCTestCase {
         XCTAssertEqual([ask].next(after: done), "ask")
     }
 
+    /// The palette's highlight: rows that arrive above it (Accord results) don't move it to another row.
+    func testAListSelectionStaysOnItsRow() {
+        let rows = ["tile-a", "run", "search"]
+        XCTAssertEqual(rows.selectionIndex(of: nil), 0)
+        XCTAssertEqual(rows.selection(moving: nil, by: 1), "run")
+        let arrived = ["tile-a", "shared-1", "shared-2", "run", "search"]
+        XCTAssertEqual(arrived.selectionIndex(of: "run"), 3)
+        XCTAssertEqual(arrived.selection(moving: "run", by: -1), "shared-2")
+        XCTAssertEqual(arrived.selection(moving: "search", by: 1), "search")
+        XCTAssertEqual(arrived.selection(moving: "tile-a", by: -1), "tile-a")
+        // A row that left (the query changed under it) falls back to the first.
+        XCTAssertEqual(rows.selectionIndex(of: "shared-1"), 0)
+        XCTAssertNil([String]().selection(moving: "run", by: 1))
+    }
+
     func testEveryWaitingTileSaysWhy() {
         XCTAssertEqual(tile("q", .needsInput, detail: "Allow command: rm -rf build/ ?").reason, "Allow command: rm -rf build/ ?")
         XCTAssertEqual(tile("f", .failed, detail: "exit 1").reason, "exit 1")

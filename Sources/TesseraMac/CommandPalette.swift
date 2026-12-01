@@ -8,11 +8,14 @@ import TesseraKit
 struct CommandPalette: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
-    @State private var selection = 0
+    /// The highlighted row, by id (see `selectionIndex`): nil is the first.
+    @State private var selected: String?
     @FocusState private var focused: Bool
 
     var body: some View {
         let items = model.paletteItems(query)
+        let ids = items.map(\.id)
+        let selection = ids.selectionIndex(of: selected)
         ZStack(alignment: .top) {
             Style.scrim
                 .onTapGesture { dismiss() }
@@ -23,7 +26,7 @@ struct CommandPalette: View {
                         .textFieldStyle(.plain)
                         .font(Style.title)
                         .focused($focused)
-                        .onSubmit { run(items) }
+                        .onSubmit { if items.indices.contains(selection) { run(items[selection]) } }
                     if model.paletteMode != .url { folderMenu }
                 }
                 .padding(Style.Space.xl)
@@ -36,14 +39,14 @@ struct CommandPalette: View {
                         VStack(spacing: Style.Space.xxs) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                                 row(item, selected: i == selection)
-                                    .id(i)
+                                    .id(item.id)
                                     .onTapGesture { run(item) }
                             }
                         }
                         .padding(Style.Space.s)
                     }
                     .frame(maxHeight: Style.Metrics.palette.height)
-                    .onChange(of: selection) { _, s in proxy.scrollTo(s) }
+                    .onChange(of: selected) { _, id in proxy.scrollTo(id) }
                 }
             }
             .frame(width: Style.Metrics.palette.width)
@@ -51,14 +54,14 @@ struct CommandPalette: View {
             .padding(.top, Style.Metrics.paletteTop)
         }
         .onAppear { focused = true }
-        .onChange(of: query) { _, _ in selection = 0 }
+        .onChange(of: query) { _, _ in selected = nil }
         .task(id:query) {
             try? await Task.sleep(nanoseconds:250_000_000)
             guard !Task.isCancelled, model.paletteMode != .url else { return }
             await model.workspace.accord.search(query)
         }
-        .onKeyPress(.downArrow) { selection = min(selection + 1, max(items.count - 1, 0)); return .handled }
-        .onKeyPress(.upArrow) { selection = max(selection - 1, 0); return .handled }
+        .onKeyPress(.downArrow) { selected = ids.selection(moving: selected, by: 1); return .handled }
+        .onKeyPress(.upArrow) { selected = ids.selection(moving: selected, by: -1); return .handled }
         .onKeyPress(.escape) { dismiss(); return .handled }
     }
 
@@ -111,10 +114,6 @@ struct CommandPalette: View {
         .tint(model.launchDirectory == nil ? Style.muted : Style.ink)
         .fixedSize()
         .help("New tiles start here. Pick another folder, or type a path (~/…)")
-    }
-
-    private func run(_ items: [PaletteItem]) {
-        if items.indices.contains(selection) { run(items[selection]) }
     }
 
     /// A row that only sets up what comes next (a folder to start in) leaves the field open, and empty.
