@@ -136,6 +136,7 @@ struct TriageView: View {
             }
             .buttonStyle(.plain)
             .help("Close triage (esc)")
+            .accessibilityLabel("Close triage")
         }
         .padding(.horizontal, Style.Space.xl)
         .padding(.vertical, Style.Space.m)

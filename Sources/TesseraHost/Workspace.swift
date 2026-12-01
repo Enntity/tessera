@@ -43,8 +43,17 @@ public final class Workspace {
     public var awaySince = Date()
     public private(set) var presets: [LaunchPreset] = LaunchCatalog.known
     /// Desktop agent apps on this Mac that can start conversations from Tessera.
-    public let installedApps: [AgentApp] = AgentApp.allCases.filter {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil
+    public private(set) var installedApps: [AgentApp] = AgentApp.allCases.filter(Workspace.isInstalled)
+
+    public nonisolated static func isInstalled(_ app: AgentApp) -> Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) != nil
+    }
+
+    /// Reads which agent apps are installed again (when Tessera comes to the front: one may have
+    /// been installed or removed since launch).
+    public func refreshInstalledApps(isInstalled: (AgentApp) -> Bool = Workspace.isInstalled) {
+        let found = AgentApp.allCases.filter(isInstalled)
+        if found != installedApps { installedApps = found }
     }
 
     /// Always a tile the board shows, or nil on an empty board (see `reconcileSelection`).
@@ -809,14 +818,14 @@ public final class Workspace {
 
     // MARK: Selection and the open tile
 
-    /// Selects a tile. When the board isn't showing it, the filter is dropped, and if it is in
-    /// another tab, the view goes to All.
+    /// Selects a tile. When it is in another tab the view goes to that tab (All, for a tile in
+    /// none), and a filter that still hides it is dropped.
     public func select(_ id: String) {
         guard exists(id) else { return }
         // A linked session is on show where its parent is.
         let shown = linkedConversation(id) ?? id
+        if !tabIds.contains(shown) { filter = groups.group(of: shown).map { .group($0.id) } ?? .all }
         if !visibleIds.contains(shown) { query = BoardQuery() }
-        if !visibleIds.contains(shown) { filter = .all }
         selectedId = id
     }
 

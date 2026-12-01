@@ -100,9 +100,11 @@ struct OverseerPanel: View {
             } label: { Image(systemName: "doc.text") }
                 .buttonStyle(.plain).foregroundStyle(Style.muted)
                 .help("Open the overseer's role (AGENTS.md)")
+                .accessibilityLabel("Open the overseer's role")
             Button { model.closeOverseer() } label: { Image(systemName: "xmark") }
                 .buttonStyle(.plain).foregroundStyle(Style.muted)
                 .help(shown == .chat ? "Close (esc)" : "Close (⌘O)")
+                .accessibilityLabel("Close")
         }
     }
 
@@ -334,6 +336,7 @@ struct OverseerPanel: View {
                     .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.35 : 1)
             }
             .buttonStyle(.plain)
+            .named("Send")
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(Style.Space.l)

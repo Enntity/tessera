@@ -91,6 +91,14 @@ public struct Age: View {
     }
 }
 
+public extension View {
+    /// An icon-only control's name: its tooltip, and what VoiceOver reads in place of the
+    /// symbol's own name.
+    func named(_ name: String) -> some View {
+        help(name).accessibilityLabel(name)
+    }
+}
+
 public extension Text {
     /// Pills and section headers: small capitals, spaced out.
     func micro() -> some View {

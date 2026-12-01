@@ -120,8 +120,8 @@ final class AppModel {
     /// A scripted Rename… (see `DebugActions`).
     var debugRenaming: String?
     #endif
-    /// The last one-tap answer from the lane (see `answer`).
-    @ObservationIgnored private var lastAnswer: (id: String, at: Date)?
+    /// Holds back a click that lands on the row after the one just answered (see `answer`).
+    @ObservationIgnored private var answerShield = AnswerShield()
     #if DEBUG
     /// The lane row a scripted run's pointer rests on (`hover=<title>`): it has no pointer to move.
     var debugHover: String?
@@ -154,6 +154,10 @@ final class AppModel {
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.workspace.awaySince = Date() }
         }
+        // An agent app installed or removed while Tessera ran is found when the user comes back.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.workspace.refreshInstalledApps() }
+        }
         reportUnreadableFiles()
         if Preferences.store.bool(forKey: "tessera.remoteEnabled") { server.start() }
         // Record every terminal's folder and conversation, then stop them, so next launch resumes.
@@ -177,7 +181,8 @@ final class AppModel {
     }
 
     private func attentionChanged() {
-        let waiting = workspace.state.needsInput.count
+        // The lane header's number: what is asking or has failed.
+        let waiting = workspace.state.calling
         let badge = waiting > 0 ? "\(waiting)" : nil
         if NSApp.dockTile.badgeLabel != badge { NSApp.dockTile.badgeLabel = badge }
         // A linked session is announced once, by the tile that carries it.
@@ -475,13 +480,11 @@ final class AppModel {
         if workspace.query.isEmpty { restoreFocus() } else { onBoard { $0.query = BoardQuery() } }
     }
 
-    /// A one-tap answer from the lane, typed into the terminal unopened. Its row leaves as it is
-    /// answered and the next one slides under the pointer: a click that lands there straight after
-    /// (the second of a double-click) answers nothing.
-    func answer(_ id: String, with answer: QuickAnswer) {
-        let now = Date()
-        if let last = lastAnswer, last.id != id, now.timeIntervalSince(last.at) < NSEvent.doubleClickInterval { return }
-        lastAnswer = (id, now)
+    /// A one-tap answer from the lane or triage, typed into the terminal unopened. Its row leaves
+    /// as it is answered and the next one slides under the pointer: a click that lands there
+    /// straight after (the second of a double-click) answers nothing. A key is always meant.
+    func answer(_ id: String, with answer: QuickAnswer, byPointer: Bool = false) {
+        guard answerShield.allows(id, byPointer: byPointer, within: NSEvent.doubleClickInterval) else { return }
         workspace.answer(id, with: answer)
     }
 

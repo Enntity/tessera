@@ -253,6 +253,22 @@ public enum QuickAnswer: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// A one-tap answer's row leaves as it is answered, and the next slides under the pointer: a click
+/// that lands on that other row straight after (the second of a double-click) is not an answer.
+/// Keys are never held back, and neither is a second click on the same row.
+public struct AnswerShield: Sendable {
+    private var last: (id: String, at: Date)?
+
+    public init() {}
+
+    /// Whether an answer to `id` goes through, noting it when it does.
+    public mutating func allows(_ id: String, byPointer: Bool, at now: Date = Date(), within interval: TimeInterval) -> Bool {
+        if byPointer, let last, last.id != id, now.timeIntervalSince(last.at) < interval { return false }
+        last = (id, now)
+        return true
+    }
+}
+
 /// Keys a phone keyboard can't type, encoded the way terminals expect.
 public enum TerminalKey: String, CaseIterable, Sendable {
     case escape, tab, enter, ctrlC, ctrlD, up, down, left, right, backspace

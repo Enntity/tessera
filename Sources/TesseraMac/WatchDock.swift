@@ -133,12 +133,13 @@ struct DockHeader: View {
             .menuIndicator(.hidden)
             .tint(Style.dim)
             .fixedSize()
-            .help("More")
+            .named("More")
             .modifier(RenamePopover(info: info, isPresented: $renaming))
             Button { model.expand(info.id) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                .help("Open full size")
+                .named("Open full size")
             Button { model.setDocked(info.id, false) } label: { Image(systemName: "xmark") }
                 .help("Undock (⌘D)")
+                .accessibilityLabel("Undock")
         }
         .buttonStyle(.plain)
         .font(Style.ui(.label))

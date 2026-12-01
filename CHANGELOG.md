@@ -46,6 +46,16 @@
   tiles in it.
 - Fixed: "Other Host…", "Fleet Settings…", the accounts sidebar's + and the iPhone card opened
   Settings on whichever tab was last shown. Each opens its own.
+- An agent's answer options in the lane show in full: side by side while they fit, otherwise one
+  to a row on up to three lines, each with its whole text under the pointer.
+- Smaller fixes. The lane's Reply field gives the keyboard back when you send or press Esc. An
+  answer typed in triage straight after the last one is no longer dropped (only a stray second
+  click is). Going to a tile in another tab (⌘J, ⌘K, a notification) goes to that tab instead of
+  All, and keeps a filter that still shows the tile. The Dock badge and the lane's header show the
+  same number, what is asking or has failed; results to look over are counted as "to review".
+  Icon-only buttons have names for VoiceOver. An agent app installed while Tessera runs is found
+  when you come back to Tessera. The File menu lists New Claude Code and New Codex only when they
+  are installed, and ⌘K no longer offers an app that would open without the text you typed.
 
 - Antigravity app conversations show what they say and what they're doing. Tessera reads the
   app's `conversation_summaries.db` and each conversation's step store (Antigravity 2.36) instead

@@ -13,10 +13,15 @@ struct BoardCommands: Commands {
                 .keyboardShortcut("n")
             Button("New Shell") { model.create { $0.launch(command: nil, cwd: model.contextDirectory) } }
                 .keyboardShortcut("t")
-            Button("New Claude Code") { model.create { $0.launch(command: "claude", cwd: model.contextDirectory) } }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
-            Button("New Codex") { model.create { $0.launch(command: "codex", cwd: model.contextDirectory) } }
-                .keyboardShortcut("t", modifiers: [.command, .option])
+            // Only the agents found on this Mac (`presets`), like the launcher.
+            if workspace.presets.contains(where: { $0.command == "claude" }) {
+                Button("New Claude Code") { model.create { $0.launch(command: "claude", cwd: model.contextDirectory) } }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
+            }
+            if workspace.presets.contains(where: { $0.command == "codex" }) {
+                Button("New Codex") { model.create { $0.launch(command: "codex", cwd: model.contextDirectory) } }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+            }
             ForEach(workspace.installedApps, id: \.self) { app in
                 Button(app.newLabel) { model.newAppConversation(app) }
             }

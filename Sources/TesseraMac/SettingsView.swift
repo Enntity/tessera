@@ -63,6 +63,7 @@ struct ProvidersSettings: View {
                         }
                         Button(role: .destructive) { model.removeAccount(config.id, named: config.name) } label: { Image(systemName: "trash") }
                             .buttonStyle(.borderless)
+                            .named("Remove \(config.name)")
                     }
                 }
                 .onMove { usage.move(fromOffsets: $0, toOffset: $1) }
@@ -288,6 +289,7 @@ struct MachinesSettings: View {
                         if !v.isLocal {
                             Button(role: .destructive) { monitor.remove(id: v.id) } label: { Image(systemName: "trash") }
                                 .buttonStyle(.borderless)
+                                .named("Stop watching \(v.name)")
                         }
                     }
                 }

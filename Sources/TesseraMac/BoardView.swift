@@ -328,7 +328,7 @@ struct TileHoverControls: View {
                 .foregroundStyle(Style.ink)
         }
         .buttonStyle(.plain)
-        .help(action.title)
+        .named(action.title)
     }
 }
 

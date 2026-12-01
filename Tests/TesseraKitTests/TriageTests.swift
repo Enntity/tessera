@@ -124,6 +124,27 @@ final class AttentionQueueTests: XCTestCase {
         XCTAssertNil(state.waiting(in: ["w", "i", "f-seen"]))
     }
 
+    /// The Dock badge and the lane's header show one number: what is asking or has failed. Results
+    /// to look over wait, they don't call.
+    func testCallingCountsQuestionsAndFailuresNotResults() {
+        let state = BoardState([tile("q", .needsInput), tile("f", .failed, attention: true), tile("seen", .failed),
+                                tile("d", .done, attention: true), tile("w", .working)])
+        XCTAssertEqual(state.calling, 2)
+        XCTAssertEqual(BoardState().calling, 0)
+    }
+
+    /// A click answers its row, which leaves; the next row slides under the pointer and the
+    /// second click of a double-click must not answer that one too. Keys are never held back.
+    func testTheAnswerShieldHoldsBackOnlyAStrayClick() {
+        let start = Date(timeIntervalSince1970: 100)
+        var shield = AnswerShield()
+        XCTAssertTrue(shield.allows("a", byPointer: true, at: start, within: 0.5))
+        XCTAssertFalse(shield.allows("b", byPointer: true, at: start.addingTimeInterval(0.2), within: 0.5))
+        XCTAssertTrue(shield.allows("a", byPointer: true, at: start.addingTimeInterval(0.3), within: 0.5), "the same row again is meant")
+        XCTAssertTrue(shield.allows("b", byPointer: false, at: start.addingTimeInterval(0.4), within: 0.5), "a key is meant")
+        XCTAssertTrue(shield.allows("c", byPointer: true, at: start.addingTimeInterval(1), within: 0.5))
+    }
+
     /// A tile that is never a result to review — the overseer, whose card stands for it — leaves
     /// `done` and the queue; the other tiles are untouched.
     func testWithoutReviewTakesOnlyADoneTileOutOfTheQueue() {

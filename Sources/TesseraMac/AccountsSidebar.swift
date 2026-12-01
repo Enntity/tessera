@@ -19,9 +19,9 @@ struct AccountsSidebar: View {
                 Text("Accounts").micro()
                 Spacer()
                 Button { usage.refreshAll() } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Refresh balances")
+                    .named("Refresh balances")
                 Button { addAccount() } label: { Image(systemName: "plus") }
-                    .help("Connect a provider")
+                    .named("Connect a provider")
             }
             .buttonStyle(.plain)
             .font(Style.label)

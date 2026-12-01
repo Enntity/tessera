@@ -211,7 +211,9 @@ extension AppModel {
         }
         // Desktop agent apps: a blank conversation, or one seeded with what's been typed.
         let seed = q.isEmpty || WebAddress.looksLikeAddress(q) ? nil : q
-        let apps = workspace.installedApps.map { app in
+        // An app that can't be handed the typed text is listed only when the text is finding it:
+        // its row would open the app and drop what was typed.
+        let apps = workspace.installedApps.filter { seed == nil || $0.canCreateConversation || matches($0.newLabel) }.map { app in
             let flavor = app.flavor
             return PaletteItem(id: "app-\(app.rawValue)", symbol: flavor.symbol, color: Style.accent(flavor),
                                title: app.canCreateConversation ? (seed.map { "Ask \(flavor.displayName) app: “\($0.preview(50))”" } ?? app.newLabel) : app.newLabel,

@@ -243,6 +243,8 @@ struct HUDBar: View {
         }
         .buttonStyle(.plain)
         .help(help)
+        // The name without the key and the explanation the tooltip adds.
+        .accessibilityLabel(String(help.prefix { $0 != "(" && $0 != ":" }).trimmingCharacters(in: .whitespaces))
     }
 }
 
@@ -326,6 +328,7 @@ struct NewButton: View {
             .tint(Style.dim)
             .fixedSize()
             .help("Start anything, anywhere (⌘N)")
+            .accessibilityLabel("Start something else")
         }
         .font(Style.label)
         .foregroundStyle(Style.ink)
@@ -440,7 +443,7 @@ struct MachineStrip: View {
             .menuIndicator(.hidden)
             .tint(Style.dim)
             .fixedSize()
-            .help("Watch another machine over SSH")
+            .named("Watch another machine over SSH")
             TimelineView(.everyMinute) { ctx in
                 Text(ctx.date, format: .dateTime.hour().minute())
                     .font(Style.mono(.body, .semibold))
@@ -520,6 +523,7 @@ struct TabStrip: View {
             } label: { Image(systemName:"arrow.up.arrow.down") }
             .menuStyle(.borderlessButton).frame(width:24).padding(.trailing,12)
             .help("Task order. Recently opened stays stable during background activity; dragging switches to manual.")
+            .accessibilityLabel("Task order")
         }
         .frame(height: Style.Metrics.strip)
         .chromeSurface(rule: .bottom)
@@ -574,6 +578,7 @@ struct TabStrip: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Style.dim)
                 .help("New tab — then drag tiles onto it")
+                .accessibilityLabel("New tab")
                 .popover(isPresented: $naming) {
                     nameField("New tab") { name in model.onBoard { _ = $0.createGroup(named: name) } }
                 }

@@ -317,6 +317,10 @@ public struct BoardState: Equatable, Sendable {
     /// Everything waiting on the user (`TileInfo.needsUser`).
     public var needsUser: Set<String> { Set(queue) }
 
+    /// How many call for the user now, asking or failed: the Dock badge and the lane header's
+    /// number. (Results to look over are counted apart, as "to review".)
+    public var calling: Int { needsInput.count + failed.count }
+
     /// The most pressing state among `ids` that waits on the user, if any of them does.
     public func waiting(in ids: Set<String>) -> TileActivity? {
         zip(TileActivity.attentionOrder, [needsInput, failed, done]).first { !$0.1.isDisjoint(with: ids) }?.0

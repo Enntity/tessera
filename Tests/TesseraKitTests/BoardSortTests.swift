@@ -27,6 +27,40 @@ final class BoardSortTests: XCTestCase {
         return (workspace, ids)
     }
 
+    /// Going to a tile in another tab goes to that tab, and keeps a filter that doesn't hide it.
+    @MainActor
+    func testSelectingATileElsewhereGoesToItsTab() throws {
+        let (workspace, ids) = try board(tiles: 3)
+        let (inTab, inOther, unfiled) = (ids[0], ids[1], ids[2])
+        let tab = workspace.createGroup(named: "Zqxj", with: inTab), other = workspace.createGroup(named: "Wvkp", with: inOther)
+        workspace.filter = .group(other)
+        // Typed text finds a tile by its tab's name too: this filter shows the first tab's tile.
+        workspace.query.text = "Zqxj"
+        workspace.select(inTab)
+        XCTAssertEqual(workspace.filter, .group(tab))
+        XCTAssertEqual(workspace.query.text, "Zqxj", "the filter still shows it")
+        XCTAssertEqual(workspace.selectedId, inTab)
+        // A tile in no tab is under All, and a filter that hides it is cleared.
+        workspace.select(unfiled)
+        XCTAssertEqual(workspace.filter, .all)
+        XCTAssertTrue(workspace.query.isEmpty)
+        // A filter that hides a tile in the tab on view is cleared, and the tab stays.
+        workspace.filter = .group(tab)
+        workspace.query.text = "Wvkp"
+        workspace.select(inTab)
+        XCTAssertEqual(workspace.filter, .group(tab))
+        XCTAssertTrue(workspace.query.isEmpty)
+    }
+
+    @MainActor
+    func testInstalledAppsAreReadAgain() throws {
+        let (workspace, _) = try board(tiles: 0)
+        workspace.refreshInstalledApps { $0 == .codex }
+        XCTAssertEqual(workspace.installedApps, [.codex])
+        workspace.refreshInstalledApps { _ in false }
+        XCTAssertEqual(workspace.installedApps, [])
+    }
+
     /// Dragging a tile while the board sorts itself starts from the order on screen: only the
     /// dragged tile moves.
     @MainActor
