@@ -44,6 +44,31 @@ public enum WindowPlacer {
         }
     }
 
+    /// Presses a conversation's row in its app's own list, for an app with no link to a conversation
+    /// (`ConversationRows`). False when Tessera has no Accessibility access to do it with.
+    @MainActor
+    @discardableResult
+    public static func select(row: String, bundleID: String, done: (@Sendable (ConversationRows.Outcome) -> Void)? = nil) -> Bool {
+        #if DEBUG
+        if dryRun != nil {
+            dryRun?.append(bundleID + row)
+            return true
+        }
+        #endif
+        guard isTrusted else { return false }
+        ConversationRows.select(row, bundleID: bundleID, done: done)
+        return true
+    }
+
+    /// Gets such an app's list ready before a row in it is pressed.
+    @MainActor
+    public static func warmRows(bundleID: String) {
+        #if DEBUG
+        if dryRun != nil { return }
+        #endif
+        ConversationRows.warm(bundleID: bundleID)
+    }
+
     /// Accessibility uses a top-left origin on the primary display.
     static func axRect(fromAppKit r: CGRect) -> CGRect {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? r.maxY

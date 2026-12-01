@@ -406,7 +406,7 @@ final class TranscriptScanner: @unchecked Sendable {
     private var agyTranscripts: [String: (stamp: [FileStat?], transcript: AntigravityAppSessions.Transcript)] = [:]
 
     /// Antigravity.app's own conversations recent enough to show. They open only in the app,
-    /// which has no link to a conversation.
+    /// which has no link to a conversation: each carries its row in the app's list instead.
     private func scanAntigravityDesktop(lookback: TimeInterval, now: Date) -> [AgentAppSession] {
         let root = home.appendingPathComponent(".gemini/antigravity")
         func stamp(_ path: String) -> [FileStat?] { [FileStat(path), FileStat(path + "-wal")] }
@@ -426,12 +426,8 @@ final class TranscriptScanner: @unchecked Sendable {
             // A read that fails keeps what was shown, under its old stamp, so it is read again.
             if entry?.stamp != fileStamp, let read = AntigravityAppSessions.transcript(path) { entry = (fileStamp, read) }
             kept[s.id] = entry
-            let transcript = entry?.transcript ?? AntigravityAppSessions.Transcript()
-            return AgentAppSession(
-                id: "antigravity:" + s.id, flavor: .antigravityDesktop, title: s.title, cwd: s.folder,
-                openURL: nil, resumeCommand: nil,
-                snapshot: AntigravityAppSessions.snapshot(transcript, running: s.running, appRunning: appRunning, updatedAt: s.updatedAt),
-                summary: nil, lastActivityAt: max(s.updatedAt, transcript.lastEventAt ?? .distantPast))
+            return AntigravityAppSessions.session(s, transcript: entry?.transcript ?? AntigravityAppSessions.Transcript(),
+                                                  appRunning: appRunning)
         }
         agyTranscripts = kept
         return out

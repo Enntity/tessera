@@ -515,7 +515,10 @@ final class AppModel {
         var from = workspace.selectedId.flatMap(ids.firstIndex(of:))
         for _ in ids {
             guard let i = layout.index(moving: step, from: from, count: ids.count) else { return }
-            guard workspace.expandedId != nil else { return workspace.select(ids[i]) }
+            guard workspace.expandedId != nil else {
+                workspace.prepareToOpen(ids[i])
+                return workspace.select(ids[i])
+            }
             if !workspace.dock.contains(ids[i]) { return open(ids[i], inApp: false) }
             from = i
         }

@@ -1011,6 +1011,39 @@ public final class Workspace {
         if a.flavor == .dsh { return openDsh(a) }
         guard let app = AgentApp(flavor: a.flavor) else { return }
         WindowPlacer.open(a.openURL, bundleID: app.bundleID, placeAt: placeNativeWindows ? rect : nil)
+        if a.openURL == nil, let row = a.openRow { select(row: row, in: app) }
+    }
+
+    /// An app with no link to a conversation (Antigravity) has the conversation's row in its own
+    /// list pressed instead, which takes Accessibility access. What stops it is said, once the app
+    /// is in front: the app showing some other conversation would otherwise look like a mistake.
+    private func select(row: String, in app: AgentApp) {
+        let name = app.flavor.displayName
+        let selecting = WindowPlacer.select(row: row, bundleID: app.bundleID) { [weak self] outcome in
+            MainActor.assumeIsolated {
+                switch outcome {
+                case .selected: break
+                case .notListed: self?.onNote?("\(name) doesn't list this conversation in its sidebar, so it couldn't be selected there")
+                case .timedOut: self?.onNote?("\(name)'s conversation list didn't come up, so the conversation couldn't be selected there")
+                }
+            }
+        }
+        guard !selecting else { return }
+        onNote?("Selecting a conversation in \(name) needs Accessibility access (Settings ▸ General)")
+        if !askedForAccessibility {
+            askedForAccessibility = true
+            WindowPlacer.requestTrust()
+        }
+    }
+
+    /// The system's Accessibility prompt is shown once a run, the first time it would have helped.
+    @ObservationIgnored private var askedForAccessibility = false
+
+    /// The pointer or the selection is on a tile that may be opened next: an app whose
+    /// conversations are selected by their rows gets its list ready, which takes it a moment.
+    public func prepareToOpen(_ id: String) {
+        guard let a = agents.session(id), a.openRow != nil, let app = app(opening: id) else { return }
+        WindowPlacer.warmRows(bundleID: app.bundleID)
     }
 
     /// Opens or focuses an installed desktop app when its contract has no new-session link.

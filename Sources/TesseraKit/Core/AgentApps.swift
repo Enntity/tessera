@@ -73,6 +73,13 @@ public enum AgentApp: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// Where the app has no link to a conversation, the path its own list links that conversation's
+    /// row to: the row is pressed instead. Antigravity lists each conversation as a link to
+    /// `/c/<id>` on the page it serves itself.
+    public func conversationRow(_ id: String) -> String? {
+        self == .antigravity && SessionResume.isSafeId(id) ? "/c/" + id : nil
+    }
+
     /// `claude://code/new?folder=…&q=…` / `codex://threads/new?path=…&prompt=…`. The prompt is
     /// placed in the app's composer; nothing is sent until the user sends it.
     public func newConversationURL(folder: String?, prompt: String?) -> URL? {

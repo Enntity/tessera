@@ -216,14 +216,15 @@ struct GeneralSettings: View {
                     .onChange(of: workspace.autoTabsApply) { _, _ in workspace.save() }
                 Text("Sessions an agent starts (side sessions, forks, tiles it opens) always go in the tab of the one that started them, and move with it. With tabs kept organized, the steward's model (Agents) files everything else you haven't placed yourself, making tabs as needed and putting away the ones it made once they are empty. Tabs you made, and tiles you dragged onto a tab or back to All, stay where you put them. Without filing on its own, its moves wait in the tab strip.").note()
             }
-            Section("Claude & Codex apps") {
+            Section("Agent apps") {
                 Toggle("Move and resize app windows to match the opened tile", isOn: $workspace.placeNativeWindows)
                     .onChange(of: workspace.placeNativeWindows) { _, _ in workspace.save() }
                 Text("Off: bring the app forward and keep its window size and position.").note()
                 HStack {
                     Image(systemName: trusted ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(trusted ? Style.mint : Style.amber)
-                    Text(trusted ? "Accessibility access granted" : "Needs Accessibility access to move other apps' windows")
+                    Text(trusted ? "Accessibility access granted"
+                         : "Needs Accessibility access to move other apps' windows and to select a conversation in Antigravity")
                     Spacer()
                     if !trusted {
                         Button("Grant…") {

@@ -262,7 +262,13 @@ struct TileView: View {
             }
         }
         .animation(Style.Motion.quick, value: hovering)
-        .onHover { hovering = $0 }
+        .onHover { over in
+            hovering = over
+            // Only a pointer that rests here: one crossing the board shouldn't wake the app's list.
+            if over {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if hovering { model.workspace.prepareToOpen(info.id) } }
+            }
+        }
         .onTapGesture(count: 1) { model.open(info.id) }
         .onDrag {
             NSItemProvider(object: info.id as NSString)
