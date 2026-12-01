@@ -72,6 +72,10 @@ public struct ConversationDetail: View {
     /// (used where the conversation itself is the point, like the overseer's panel).
     var collapseTools = false
     @State private var expanded: Set<String> = []
+    /// The end of the transcript is on screen (see `endRow`).
+    @State private var endOnScreen = true
+    /// New items are followed. Scrolled up to read, the reader is left where they are.
+    @State private var following = true
 
     public init(snapshot: ConversationSnapshot?, collapseTools: Bool = false) {
         self.snapshot = snapshot
@@ -82,11 +86,16 @@ public struct ConversationDetail: View {
     private enum Row: Identifiable {
         case item(ConversationItem)
         case tools(String, [ConversationItem])
+        /// After the last item: where the list is scrolled to, and how it knows it is there.
+        case end
+
+        static let endID = "tessera.end"
 
         var id: String {
             switch self {
             case .item(let item): item.id
             case .tools(let id, _): id
+            case .end: Self.endID
             }
         }
     }
@@ -112,25 +121,61 @@ public struct ConversationDetail: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Style.Space.gutter) {
-                    ForEach(rows) { line in
+                    ForEach(rows + [.end]) { line in
                         switch line {
                         case .item(let item): row(item).id(item.id)
                         case .tools(let id, let items): toolRun(id: id, items: items)
+                        case .end: endRow
                         }
-                    }
-                    if snapshot?.activity == .working {
-                        TypingDots(color: Style.cyan, size: 6, spacing: 4).id("typing")
                     }
                 }
                 .padding(Style.Space.l)
                 .frame(maxWidth: Style.Metrics.measure, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .onAppear { proxy.scrollTo(snapshot?.items.last?.id, anchor: .bottom) }
-            .onChange(of: snapshot?.items.last?.id) { _, last in
-                withAnimation(Style.Motion.standard) { proxy.scrollTo(last, anchor: .bottom) }
+            .onAppear { proxy.scrollTo(Row.endID, anchor: .bottom) }
+            .onChange(of: snapshot?.items.last?.id) { _, _ in
+                if following { withAnimation(Style.Motion.standard) { proxy.scrollTo(Row.endID, anchor: .bottom) } }
             }
+            // A new item pushes the end off screen too, until the list has followed it there: only
+            // an end that stays away was scrolled away from.
+            .task(id: endOnScreen) {
+                guard !endOnScreen else { return }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if !Task.isCancelled { following = false }
+            }
+            .overlay(alignment: .bottom) {
+                if !following {
+                    Button {
+                        withAnimation(Style.Motion.standard) { proxy.scrollTo(Row.endID, anchor: .bottom) }
+                    } label: {
+                        Label("Latest", systemImage: "arrow.down")
+                            .font(Style.ui(.caption, .semibold)).foregroundStyle(Style.ink)
+                            .padding(.horizontal, Style.Space.l).padding(.vertical, Style.Space.s)
+                            .overlaySurface(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, Style.Space.l)
+                    .transition(.opacity)
+                }
+            }
+            .animation(Style.Motion.quick, value: following)
         }
+    }
+
+    /// The row after the last item. A lazy stack builds it only when the end scrolls into view and
+    /// drops it when it leaves, which is how the view knows where the reader is (iOS 17 has no way
+    /// to read a scroll position).
+    private var endRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if snapshot?.activity == .working { TypingDots(color: Style.cyan, size: 6, spacing: 4) }
+            Color.clear.frame(height: 1)
+        }
+        .onAppear {
+            endOnScreen = true
+            following = true
+        }
+        .onDisappear { endOnScreen = false }
     }
 
     /// A folded run of tool calls: "N steps · " and the tools used, opened to the full lines.

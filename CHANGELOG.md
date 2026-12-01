@@ -35,6 +35,9 @@
   so nothing waiting behind it was reached. ⌘J leaves the panel showing and goes on from it.
 - Fixed: with the overseer's panel or triage showing, ⌘T, ⌘F and ⌘J opened a tile or typed a
   filter behind it. Whatever acts on the board puts the panel away first.
+- A live transcript no longer jumps to the bottom on every new line while you are scrolled up
+  reading. It follows only while its end is on screen; otherwise a Latest button takes you back.
+  (With tool runs folded, as in the overseer's panel, it also follows a run that ends the list.)
 
 - Antigravity app conversations show what they say and what they're doing. Tessera reads the
   app's `conversation_summaries.db` and each conversation's step store (Antigravity 2.36) instead
