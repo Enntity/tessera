@@ -109,6 +109,27 @@ final class CloseTileTests: XCTestCase {
         XCTAssertEqual(workspace.recentlyClosed.tiles.first?.id, cat)
     }
 
+    /// The developer's own close asks before it ends a running program, and only then: their own
+    /// typing never holds it up, and an idle shell closes as it always did.
+    @MainActor
+    func testTheDevelopersCloseWarnsOnlyAboutWhatItWouldStop() async throws {
+        let workspace = try board()
+        workspace.overseerCommand = "cat"
+        let over = try XCTUnwrap(workspace.overseer())
+        let cat = workspace.launch(command: "cat", cwd: dir.path)
+        defer { workspace.shutDown(cat) }
+        for _ in 0..<200 where workspace.terminals[cat]?.runsForegroundProgram != true { try await Task.sleep(nanoseconds: 50_000_000) }
+        let title = try XCTUnwrap(workspace.info(cat)?.title)
+        let warning = try XCTUnwrap(workspace.closeWarning(for: [cat]))
+        XCTAssertTrue(warning.hasPrefix("\(title) is "), warning)
+        XCTAssertEqual(workspace.busyTerminals(among: [cat]), [cat])
+        XCTAssertNil(workspace.closeWarning(for: [cat], stops: false), "a close from the phone is asked about holds alone")
+        workspace.shutDown(cat)
+        XCTAssertNil(workspace.closeWarning(for: [cat]), "nothing runs in a terminal that was shut down")
+        // Shut Down All reaches every tab's terminals but leaves the overseer running.
+        XCTAssertFalse(workspace.targets(of: .shutDownAll).contains(over))
+    }
+
     @MainActor
     func testADeclinedCardKeepsTheTile() async throws {
         let workspace = try board()
@@ -296,6 +317,121 @@ final class LaneAskingTests: XCTestCase {
         workspace.dismiss(cat)
         XCTAssertNotNil(workspace.agents.session("accord:linked-child"), "dismiss sets the child aside; it stays a session")
         XCTAssertNotEqual(workspace.info(cat)?.activity, .needsInput)
+    }
+
+    @MainActor
+    private func link(_ activity: TileActivity, detail: String?, to parent: String, in workspace: Workspace) -> String {
+        let child = AgentAppSession(id: "accord:linked-child", flavor: .lloom, title: "Linked child",
+                                    cwd: "test", openURL: nil, resumeCommand: nil,
+                                    snapshot: ConversationSnapshot(items: [], activity: activity,
+                                                                   detail: detail, lastEventAt: Date()),
+                                    summary: nil, lastActivityAt: Date(), link: parent)
+        workspace.agents.hasScanned = true
+        workspace.agents.setExternal([child], source: "test")
+        workspace.agentsChanged()
+        return child.id
+    }
+
+    /// The lane and the tile read `detail`: the child's question is there, under the child's name.
+    @MainActor
+    func testAParentSaysWhoseQuestionItIsAndWhatItAsks() async throws {
+        let workspace = try board()
+        let cat = workspace.launch(command: "cat", cwd: dir.path)
+        defer { workspace.shutDown(cat) }
+        let child = link(.needsInput, detail: "Pick one", to: cat, in: workspace)
+        XCTAssertEqual(workspace.info(cat)?.laneLine, "Linked child: Pick one")
+        let target = workspace.waitingTarget(cat)
+        XCTAssertEqual(target.id, child, "the lane and ⌘J go to the session that asks")
+        XCTAssertFalse(target.inApp, "in its own panel: opened as a tile it would lead back to its parent")
+        // Looked at, the question stands but is no longer new: ⌘J moves on from it.
+        workspace.open(child, inApp: false)
+        XCTAssertEqual(workspace.info(cat)?.activity, .needsInput)
+        XCTAssertEqual(workspace.info(cat)?.attention, false)
+        // Back on the board the selection is the parent, not wherever the first tile is.
+        workspace.collapse()
+        XCTAssertEqual(workspace.selectedId, cat)
+    }
+
+    /// A failed job whose conversation is on the board is not a task of its own, and its failure
+    /// can't show as its parent's (a failed tile is a terminal that ended): it stands in the
+    /// queue as itself until it has been seen.
+    @MainActor
+    func testAnUnseenChildFailureStandsInTheQueueAsItself() async throws {
+        let workspace = try board()
+        let cat = workspace.launch(command: "cat", cwd: dir.path)
+        defer { workspace.shutDown(cat) }
+        let child = link(.failed, detail: "exit 1", to: cat, in: workspace)
+        XCTAssertFalse(workspace.taskIDs.contains(child))
+        XCTAssertNotEqual(workspace.info(cat)?.activity, .failed, "its terminal is running: nothing offers to restart it")
+        XCTAssertEqual(BoardState(workspace.queueTiles).failed, [child])
+        XCTAssertEqual(workspace.info(child)?.laneLine, "exit 1")
+        XCTAssertTrue(workspace.announcedTiles.contains { $0.id == child })
+        let target = workspace.waitingTarget(child)
+        XCTAssertEqual(target.id, child)
+        XCTAssertFalse(target.inApp, "in its own panel: opened as a tile it would lead back to its parent")
+        workspace.open(target.id, inApp: target.inApp)
+        XCTAssertEqual(BoardState(workspace.queueTiles).failed, [])
+    }
+
+    /// One notice for a linked session's question, the session's own; and Mark as Seen on the
+    /// tile sets aside the question it was showing.
+    @MainActor
+    func testAQuestionIsAnnouncedByTheSessionThatAsks() async throws {
+        let workspace = try board()
+        let cat = workspace.launch(command: "cat", cwd: dir.path)
+        defer { workspace.shutDown(cat) }
+        let child = link(.needsInput, detail: "Pick one", to: cat, in: workspace)
+        let announced = workspace.announcedTiles.map(\.id)
+        XCTAssertTrue(announced.contains(child))
+        XCTAssertFalse(announced.contains(cat))
+        workspace.dismiss(cat)
+        XCTAssertNotEqual(workspace.info(cat)?.activity, .needsInput)
+        XCTAssertTrue(workspace.announcedTiles.contains { $0.id == cat })
+    }
+
+    /// ⌘J moves on from where the user is. That is not always the selection: the overseer's
+    /// panel is not a tile, and a linked session's panel stands for the tile it reports to.
+    @MainActor
+    func testNextGoesOnFromWhereTheUserIsNotOnlyTheSelection() async throws {
+        let workspace = try board()
+        workspace.overseerCommand = "cat"
+        let over = try XCTUnwrap(workspace.overseer())
+        let first = workspace.launch(command: "cat", cwd: dir.path), second = workspace.launch(command: "cat", cwd: dir.path)
+        defer { [first, second].forEach(workspace.shutDown) }
+        XCTAssertEqual(workspace.selectedId, second)
+        let tiles: Set = [over, first, second]
+        let fromOverseer = try XCTUnwrap(workspace.next(in: tiles, on: over))
+        XCTAssertNotEqual(fromOverseer, over, "with its panel showing, the overseer is passed, not returned to")
+        // From the overseer, round all three, and back to it: nothing behind it is skipped.
+        workspace.select(fromOverseer)
+        let third = try XCTUnwrap(workspace.next(in: tiles))
+        XCTAssertEqual(Set([over, fromOverseer, third]), tiles)
+        // On a linked session's panel, the user is on its parent.
+        let child = link(.idle, detail: nil, to: first, in: workspace)
+        XCTAssertEqual(workspace.next(in: [first, second], on: child), second)
+    }
+
+}
+
+/// Which linked session's question a tile shows as its own.
+final class AskingThroughTests: XCTestCase {
+    private func child(_ id: String, _ activity: TileActivity, unseen: Bool = true) -> TileInfo {
+        TileInfo(id: id, kind: .agentSession, flavor: .lloom, title: id, activity: activity, attention: unseen)
+    }
+
+    func testATileShowsALinkedQuestionUnlessItAsksItself() {
+        let ask = child("ask", .needsInput), failed = child("failed", .failed)
+        XCTAssertEqual([failed, ask].asking(behind: .idle)?.id, "ask")
+        XCTAssertEqual([ask].asking(behind: .failed)?.id, "ask")
+        XCTAssertNil([ask].asking(behind: .needsInput), "its own question is what typing answers")
+        XCTAssertNil([failed, child("busy", .working)].asking(behind: .idle), "a failure is not shown as the tile's own")
+    }
+
+    func testTheLineNamesTheSession() {
+        var ask = child("Build", .needsInput)
+        XCTAssertEqual(ask.lineForParent, "Build: Waiting for an answer")
+        ask.detail = "Deploy?"
+        XCTAssertEqual(ask.lineForParent, "Build: Deploy?")
     }
 }
 

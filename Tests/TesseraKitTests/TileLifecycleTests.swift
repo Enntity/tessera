@@ -141,4 +141,24 @@ final class TileLifecycleTests: XCTestCase {
                        + "Accord releases lloom-spark04 and lloom-spark03 15 minutes later unless the agent comes back.")
         XCTAssertNil(Workspace.closeWarning([(title: "Plain", holds: [])]))
     }
+
+    func testBusyWarningSaysWhatClosingStopsAndWhatUndoBringsBack() {
+        XCTAssertEqual(Workspace.busyWarning([(title: "Claude", reason: "working")]),
+                       "Claude is working. Closing stops it. Undo brings the tile back, and an agent's "
+                       + "conversation with it, but not what was running.")
+        let many = (1...6).map { (title: "T\($0)", reason: "asking") }
+        XCTAssertEqual(Workspace.busyWarning(many),
+                       "T1 is asking; T2 is asking; T3 is asking; T4 is asking; and 2 more. Closing stops them. "
+                       + "Undo brings the tiles back, and agents' conversations with them, but not what was running.")
+        XCTAssertNil(Workspace.busyWarning([]))
+    }
+
+    func testShutDownWarningCountsWhatIsInTheMiddleOfSomething() {
+        XCTAssertEqual(Workspace.shutDownWarning(count: 1, busy: 0),
+                       "This stops the 1 terminal on the board, in every tab. Its tile and conversation stay, "
+                       + "and Resume All Terminals starts it again.")
+        XCTAssertEqual(Workspace.shutDownWarning(count: 9, busy: 3),
+                       "This stops all 9 terminals on the board, in every tab; 3 are in the middle of something. "
+                       + "Their tiles and conversations stay, and Resume All Terminals starts them again.")
+    }
 }

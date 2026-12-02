@@ -214,6 +214,15 @@ enum AntigravityAppSessions {
         return ConversationSnapshot(items: t.items, activity: activity, detail: detail, lastEventAt: t.lastEventAt ?? updatedAt)
     }
 
+    /// The tile for one listed conversation.
+    static func session(_ s: Summary, transcript: Transcript, appRunning: Bool) -> AgentAppSession {
+        AgentAppSession(
+            id: "antigravity:" + s.id, flavor: .antigravityDesktop, title: s.title, cwd: s.folder,
+            openURL: nil, openRow: AgentApp.antigravity.conversationRow(s.id), resumeCommand: nil,
+            snapshot: snapshot(transcript, running: s.running, appRunning: appRunning, updatedAt: s.updatedAt),
+            summary: nil, lastActivityAt: max(s.updatedAt, transcript.lastEventAt ?? .distantPast))
+    }
+
     /// A `file://` URI's path, or the URI itself when it isn't one.
     static func folder(of uri: String) -> String {
         guard let url = URL(string: uri), url.isFileURL else { return uri }

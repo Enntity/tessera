@@ -28,9 +28,9 @@ enum CodexRollouts {
         for back in 0...max(1, Int(lookback / 86_400) + 1) {
             guard let day = cal.date(byAdding: .day, value: -back, to: now) else { continue }
             let c = cal.dateComponents([.year, .month, .day], from: day)
-            let dir = root.appendingPathComponent(String(format: "%04d/%02d/%02d", c.year!, c.month!, c.day!))
-            for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(".jsonl") {
-                let path = dir.appendingPathComponent(name).path
+            let dir = root.appendingPathComponent(String(format: "%04d/%02d/%02d", c.year!, c.month!, c.day!)).path
+            for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where name.hasSuffix(".jsonl") {
+                let path = dir + "/" + name
                 if let modified = FileStat(path)?.modified, now.timeIntervalSince(modified) < lookback { files.append((path, modified)) }
             }
         }

@@ -76,7 +76,7 @@ struct BoardView: View {
                         .transition(ExpandedPanel.zoom(from: model.tileFrame(id), board: board, in: area))
                         .id(id)
                         .zIndex(11)
-                    DoubleClickShield().zIndex(12)
+                    DoubleClickShield().id(id).zIndex(12)
                 }
             }
             .onChange(of: board, initial: true) { _, frame in model.boardFrame = frame }
@@ -235,7 +235,7 @@ struct TileView: View {
                     Divider()
                     Menu {
                         ForEach(related) { child in
-                            Button("\(child.title) · \(child.snapshot.activity.rawValue)") { workspace.open(child.id,inApp:false) }
+                            Button("\(child.title) · \(child.snapshot.activity.label)") { model.open(child.id, inApp: false) }
                         }
                     } label: {
                         HStack {
@@ -262,7 +262,13 @@ struct TileView: View {
             }
         }
         .animation(Style.Motion.quick, value: hovering)
-        .onHover { hovering = $0 }
+        .onHover { over in
+            hovering = over
+            // Only a pointer that rests here: one crossing the board shouldn't wake the app's list.
+            if over {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if hovering { model.workspace.prepareToOpen(info.id) } }
+            }
+        }
         .onTapGesture(count: 1) { model.open(info.id) }
         .onDrag {
             NSItemProvider(object: info.id as NSString)
@@ -322,7 +328,7 @@ struct TileHoverControls: View {
                 .foregroundStyle(Style.ink)
         }
         .buttonStyle(.plain)
-        .help(action.title)
+        .named(action.title)
     }
 }
 

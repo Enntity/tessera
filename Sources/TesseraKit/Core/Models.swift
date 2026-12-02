@@ -189,6 +189,10 @@ public struct TileInfo: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
+    /// What a tile says when it shows this linked session's question (see `asking(behind:)`):
+    /// whose it is, then its words.
+    public var lineForParent: String { "\(title.preview(40)): \(reason)" }
+
     /// Attention in a state that still wants the user; a tile that went back to work has moved on.
     public var isUnseen: Bool { attention && activity.isAttention }
     /// Waiting on the user: an open question or an unseen result.
@@ -313,6 +317,10 @@ public struct BoardState: Equatable, Sendable {
     /// Everything waiting on the user (`TileInfo.needsUser`).
     public var needsUser: Set<String> { Set(queue) }
 
+    /// How many call for the user now, asking or failed: the Dock badge and the lane header's
+    /// number. (Results to look over are counted apart, as "to review".)
+    public var calling: Int { needsInput.count + failed.count }
+
     /// The most pressing state among `ids` that waits on the user, if any of them does.
     public func waiting(in ids: Set<String>) -> TileActivity? {
         zip(TileActivity.attentionOrder, [needsInput, failed, done]).first { !$0.1.isDisjoint(with: ids) }?.0
@@ -331,6 +339,13 @@ public extension Sequence where Element == TileInfo {
 
     /// The tiles waiting on the user, in the order they are visited.
     func attentionQueue() -> [TileInfo] { filter(\.needsUser).visitOrder() }
+
+    /// Of a tile's linked sessions (these), the one whose question it shows as its own, `own`
+    /// being what the tile itself is doing. A tile that asks itself keeps its own words: they are
+    /// what typing into it answers.
+    func asking(behind own: TileActivity) -> TileInfo? {
+        own == .needsInput ? nil : first { $0.activity == .needsInput }
+    }
 
     /// The next of these tiles to visit, given the tile the user is on (nil: none): the first, or
     /// when they are on one of them and have seen it (a question put off, or opened in its app), the
@@ -352,6 +367,16 @@ public extension Array where Element == String {
     /// nil when nothing is left.
     func triageIndex(afterLeaving index: Int) -> Int? {
         isEmpty ? nil : Swift.min(Swift.max(index, 0), count - 1)
+    }
+
+    /// A list's selection is kept by row, not by place: where row `id` is among these now, or the
+    /// first when it is gone or nothing is picked. Rows arriving above it (search results coming
+    /// in) don't move the highlight onto another row.
+    func selectionIndex(of id: String?) -> Int { id.flatMap(firstIndex(of:)) ?? 0 }
+
+    /// The row `step` rows from the selected one, stopping at the ends; nil in an empty list.
+    func selection(moving id: String?, by step: Int) -> String? {
+        isEmpty ? nil : self[Swift.min(Swift.max(selectionIndex(of: id) + step, 0), count - 1)]
     }
 
     /// Moving through the queue by hand, wrapping at the ends (next/previous).

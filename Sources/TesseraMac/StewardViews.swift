@@ -13,17 +13,11 @@ struct DeskAnswers: View {
         if let options = desk.choices(for: id) {
             VStack(alignment: .leading, spacing: Style.Space.xs) {
                 if !options.isEmpty {
-                    HStack(spacing: Style.Space.xs) {
-                        ForEach(options, id: \.self) { option in
-                            Button { desk.respond(id, with: option) } label: {
-                                Text(option).font(Style.ui(.caption, .semibold)).lineLimit(1)
-                                    .foregroundStyle(Style.amber)
-                                    .padding(.horizontal, Style.Space.s)
-                                    .frame(height: Style.Metrics.key)
-                                    .background(Style.amber.opacity(Style.Tint.fill), in: Style.shape(Style.Radius.xs))
-                            }
-                            .buttonStyle(.plain)
-                        }
+                    // Side by side while they fit the lane; an agent's longer options each take
+                    // a row of their own, where they can be read.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Style.Space.xs) { ForEach(options, id: \.self) { button($0, lines: 1) } }
+                        VStack(alignment: .leading, spacing: Style.Space.xs) { ForEach(options, id: \.self) { button($0, lines: 3) } }
                     }
                 }
                 if desk.takesReply(id) {
@@ -35,10 +29,31 @@ struct DeskAnswers: View {
                             guard !text.isEmpty else { return }
                             desk.respond(id, with: text)
                             reply = ""
+                            model.restoreFocus()
                         }
+                        // Esc gives the keyboard back to the board, as sending does.
+                        .onExitCommand { model.restoreFocus() }
                 }
             }
         }
+    }
+
+    /// One of the agent's options: on one line beside the others, or on up to `lines` of its own.
+    /// Either way its whole text is under the pointer.
+    private func button(_ option: String, lines: Int) -> some View {
+        Button { model.workspace.desk.respond(id, with: option) } label: {
+            Text(option).font(Style.ui(.caption, .semibold)).lineLimit(lines)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: lines == 1, vertical: true)
+                .foregroundStyle(Style.amber)
+                .padding(.horizontal, Style.Space.s)
+                .padding(.vertical, lines == 1 ? 0 : Style.Space.xs)
+                .frame(maxWidth: lines == 1 ? nil : .infinity, minHeight: Style.Metrics.key, alignment: .leading)
+                .background(Style.amber.opacity(Style.Tint.fill), in: Style.shape(Style.Radius.xs))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(option)
     }
 }
 

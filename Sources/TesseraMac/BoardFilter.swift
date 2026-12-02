@@ -30,6 +30,7 @@ struct FilterField: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Style.muted)
                     .help("Show every tile again (Esc)")
+                    .accessibilityLabel("Clear filter")
             }
         }
         .padding(.horizontal, Style.Space.m)

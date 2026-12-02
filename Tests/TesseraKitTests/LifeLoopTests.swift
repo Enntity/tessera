@@ -221,6 +221,17 @@ final class LifeLoopTests: XCTestCase {
 
     /// A tile shows the live schedules its Accord agent owns or is the target of; ended rows
     /// and other agents' schedules stay away.
+    /// A schedule Accord didn't delete is still running: the board says so rather than nothing.
+    func testAScheduleThatWasNotDeletedIsReported() async throws {
+        let (workspace, _) = try board()
+        XCTAssertFalse(workspace.accord.isConfigured)
+        var notes: [String] = []
+        workspace.onNote = { notes.append($0) }
+        workspace.cancelSchedule("sched-1")
+        for _ in 0..<100 where notes.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(notes, ["Accord didn't delete that schedule: it is still running."])
+    }
+
     func testSchedulesForTileMatchesItsAgent() throws {
         let (workspace, dir) = try board()
         let tile = workspace.launch(command: "sleep 30", cwd: dir.path)

@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class AppModel {
     let workspace = Workspace()
     @ObservationIgnored lazy var server = HostServer(workspace: workspace, open: { [weak self] in self?.open($0) },
-                                                     close: { [weak self] in self?.close($0) })
+                                                     close: { [weak self] in self?.close([$0], fromPhone: true) })
     var showPalette = false {
         didSet {
             if showPalette { showTriage = false; showOverseer = false } else { launchDirectory = nil }
@@ -94,6 +94,8 @@ final class AppModel {
     var privacyMode = Preferences.store.bool(forKey: "tessera.privacy") {
         didSet { Preferences.store.set(privacyMode, forKey: "tessera.privacy") }
     }
+    /// The tab Settings shows: set by what leads there, before it opens.
+    var settingsTab = SettingsTab.accounts
     /// The "connect an account" sheet in Settings; the sidebar's + opens it directly.
     var showAddAccount = false
     /// The "watch a machine" sheet in Settings → Machines.
@@ -118,8 +120,8 @@ final class AppModel {
     /// A scripted Rename… (see `DebugActions`).
     var debugRenaming: String?
     #endif
-    /// The last one-tap answer from the lane (see `answer`).
-    @ObservationIgnored private var lastAnswer: (id: String, at: Date)?
+    /// Holds back a click that lands on the row after the one just answered (see `answer`).
+    @ObservationIgnored private var answerShield = AnswerShield()
     #if DEBUG
     /// The lane row a scripted run's pointer rests on (`hover=<title>`): it has no pointer to move.
     var debugHover: String?
@@ -152,6 +154,10 @@ final class AppModel {
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.workspace.awaySince = Date() }
         }
+        // An agent app installed or removed while Tessera ran is found when the user comes back.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.workspace.refreshInstalledApps() }
+        }
         reportUnreadableFiles()
         if Preferences.store.bool(forKey: "tessera.remoteEnabled") { server.start() }
         // Record every terminal's folder and conversation, then stop them, so next launch resumes.
@@ -160,7 +166,7 @@ final class AppModel {
         }
         // UNUserNotificationCenter requires an app bundle; a bare `swift run` binary goes without.
         if Bundle.main.bundleIdentifier != nil, !Preferences.isDevelopmentCopy {
-            notifier = AttentionNotifier { [weak self] id in self?.open(id) }
+            notifier = AttentionNotifier { [weak self] id in self?.openWaiting(id) }
         }
         // The Dock badge and alerts follow the board's attention state.
         observe({ [weak self] in self?.workspace.state }) { [weak self] _ in self?.attentionChanged() }
@@ -175,10 +181,11 @@ final class AppModel {
     }
 
     private func attentionChanged() {
-        let waiting = workspace.state.needsInput.count
+        // The lane header's number: what is asking or has failed.
+        let waiting = workspace.state.calling
         let badge = waiting > 0 ? "\(waiting)" : nil
         if NSApp.dockTile.badgeLabel != badge { NSApp.dockTile.badgeLabel = badge }
-        notifier?.update(with: workspace.allTiles)
+        notifier?.update(with: workspace.announcedTiles)
     }
 
     // MARK: Open, create, close
@@ -204,16 +211,24 @@ final class AppModel {
 
     /// Opens a tile: in place on the board, or for a Claude or Codex conversation, straight in its
     /// app, landing where the opened tile would have. `inApp: false` shows such a conversation's
-    /// transcript in Tessera instead. (Opening anything leaves triage.)
-    func open(_ id: String, inApp: Bool = true) {
-        // The overseer's tile never expands: everywhere it can be opened from lands in its panel.
-        if id == workspace.overseerId { openOverseer(); return }
-        showTriage = false
+    /// transcript in Tessera instead. (Opening anything leaves triage and the overseer's panel.)
+    func open(_ id: String, inApp: Bool = true, paging: Bool = false) {
+        // The overseer's tile never expands: everywhere it can be opened from lands in its panel
+        // (and leaves it showing: only ⌘O puts it away).
+        if id == workspace.overseerId { showOverseerPanel(); return }
         act(Style.Motion.zoom) {
-            workspace.open(id, inApp: inApp, nativeAt: appRect(for: id))
+            leaveOverlays()
+            workspace.open(id, inApp: inApp, nativeAt: appRect(for: id), paging: paging)
             // A docked tile is open where it is: the keyboard goes to it there.
             if workspace.expandedId == nil, workspace.dock.contains(id), keyView(id) != nil { keyboardDock = id }
         }
+    }
+
+    /// The lane, triage, ⌘J and notifications lead to what is waiting: the tile, or the linked
+    /// session it waits through (see `Workspace.waitingTarget`).
+    func openWaiting(_ id: String) {
+        let target = workspace.waitingTarget(id)
+        open(target.id, inApp: target.inApp)
     }
 
     /// Where the app's window goes when tile `id` opens in its app (AppKit screen coordinates).
@@ -223,7 +238,17 @@ final class AppModel {
 
     /// Every way of starting a tile ends here: `make` starts it, and it opens at once.
     func create(_ make: (Workspace) -> String?) {
-        act(Style.Motion.zoom) { if let id = make(workspace) { workspace.open(id) } }
+        act(Style.Motion.zoom) {
+            leaveOverlays()
+            if let id = make(workspace) { workspace.open(id) }
+        }
+    }
+
+    /// What acts on the board first puts away what covers it (triage, the overseer's panel): a tile
+    /// opened or a filter typed behind a scrim is not seen.
+    private func leaveOverlays() {
+        if showTriage { showTriage = false }
+        if showOverseer { showOverseer = false }
     }
 
     /// Back to the board; the tile stays selected.
@@ -234,17 +259,14 @@ final class AppModel {
     /// Closes tiles (an app conversation: hides it), and offers the way back: a toast, and Undo on
     /// the Edit menu (⌘Z). Every close comes through here. `by` names who asked — the toast says
     /// so when it wasn't the developer.
-    func close(_ ids: [String], by: String = "the developer") {
-        // A tile whose agent holds shared hardware asks first: closing ends the agent and the
-        // reservation only orphans. An unavailable Accord yields no warning, as before.
-        if by == "the developer", let warning = workspace.closeWarning(for: ids) {
-            let alert = NSAlert()
-            alert.messageText = ids.count == 1 ? "Close this tile?" : "Close \(ids.count) tiles?"
-            alert.informativeText = warning
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "Close")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+    func close(_ ids: [String], by: String = "the developer", fromPhone: Bool = false) {
+        // A close that would end something asks first: a terminal in the middle of its work (Undo
+        // brings back the tile, not the process), or an agent holding shared hardware (the
+        // reservation only orphans). An unavailable Accord yields no warning about holds. A close
+        // sent from the phone is asked about holds alone, as it always was: a question about the
+        // terminal would wait on the Mac with no one there.
+        if by == "the developer", let warning = workspace.closeWarning(for: ids, stops: !fromPhone) {
+            guard confirm(ids.count == 1 ? "Close this tile?" : "Close \(ids.count) tiles?", warning, button: "Close") else { return }
         }
         act(Style.Motion.standard) {
             let closed = ids.compactMap { workspace.close($0, by: by) }
@@ -269,6 +291,35 @@ final class AppModel {
     }
 
     func close(_ id: String, by: String = "the developer") { close([id], by: by) }
+
+    /// A warning the user answers before something that can't be taken back; true to go ahead.
+    func confirm(_ title: String, _ text: String, button: String) -> Bool {
+        #if DEBUG
+        // A scripted run has no one to answer.
+        if ProcessInfo.processInfo.environment["TESSERA_DEBUG_ACTIONS"] != nil { return true }
+        #endif
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Settings and the sidebar: forgets an account, its key with it.
+    func removeAccount(_ id: String, named name: String) {
+        guard confirm("Remove \(name)?", "Tessera forgets this account and deletes its key from your login Keychain. "
+                      + "To see it again, connect it again with the key.", button: "Remove") else { return }
+        workspace.usage.remove(id: id)
+    }
+
+    /// A tile's menu and the overseer's panel: stops one of an agent's schedules for good.
+    func deleteSchedule(_ schedule: AccordSchedule) {
+        guard confirm("Delete this schedule?", "\(schedule.line.preview(200))\n\nAccord stops running it, and Tessera can't bring it back: "
+                      + "the agent that made it would have to make it again.", button: "Delete") else { return }
+        workspace.cancelSchedule(schedule.id)
+    }
 
     /// Brings closed tiles and hidden conversations back to their places (Undo, the toast, ⌘K's
     /// "Reopen …", which also opens the tile).
@@ -322,7 +373,14 @@ final class AppModel {
         case .showHidden: reopen(ids)
         case .markAllSeen: ids.forEach(workspace.dismiss)
         case .restartFailed: ids.forEach(workspace.restart)
-        case .shutDownAll: ids.forEach(workspace.shutDown)
+        case .shutDownAll:
+            // One chord stops every agent in every tab: it says so first. (Terminals that have
+            // already ended are only marked shut down: there is nothing in them to stop.)
+            let running = ids.filter { workspace.terminals[$0]?.isRunning == true }
+            guard running.isEmpty || confirm(running.count == 1 ? "Shut down 1 terminal?" : "Shut down \(running.count) terminals?",
+                                             Workspace.shutDownWarning(count: running.count, busy: workspace.busyTerminals(among: running).count),
+                                             button: "Shut Down") else { return }
+            ids.forEach(workspace.shutDown)
         case .resumeAll: ids.forEach(workspace.resume)
         }
     }
@@ -405,7 +463,10 @@ final class AppModel {
     func beginFilter(text: String? = nil) {
         isFiltering = true
         keyboardDock = nil
-        onBoard { $0.query.text = text ?? $0.query.text }
+        onBoard {
+            leaveOverlays()
+            $0.query.text = text ?? $0.query.text
+        }
         filterFocus &+= 1
     }
 
@@ -420,13 +481,11 @@ final class AppModel {
         if workspace.query.isEmpty { restoreFocus() } else { onBoard { $0.query = BoardQuery() } }
     }
 
-    /// A one-tap answer from the lane, typed into the terminal unopened. Its row leaves as it is
-    /// answered and the next one slides under the pointer: a click that lands there straight after
-    /// (the second of a double-click) answers nothing.
-    func answer(_ id: String, with answer: QuickAnswer) {
-        let now = Date()
-        if let last = lastAnswer, last.id != id, now.timeIntervalSince(last.at) < NSEvent.doubleClickInterval { return }
-        lastAnswer = (id, now)
+    /// A one-tap answer from the lane or triage, typed into the terminal unopened. Its row leaves
+    /// as it is answered and the next one slides under the pointer: a click that lands there
+    /// straight after (the second of a double-click) answers nothing. A key is always meant.
+    func answer(_ id: String, with answer: QuickAnswer, byPointer: Bool = false) {
+        guard answerShield.allows(id, byPointer: byPointer, within: NSEvent.doubleClickInterval) else { return }
         workspace.answer(id, with: answer)
     }
 
@@ -515,15 +574,18 @@ final class AppModel {
         var from = workspace.selectedId.flatMap(ids.firstIndex(of:))
         for _ in ids {
             guard let i = layout.index(moving: step, from: from, count: ids.count) else { return }
-            guard workspace.expandedId != nil else { return workspace.select(ids[i]) }
-            if !workspace.dock.contains(ids[i]) { return open(ids[i], inApp: false) }
+            guard workspace.expandedId != nil else {
+                workspace.prepareToOpen(ids[i])
+                return workspace.select(ids[i])
+            }
+            if !workspace.dock.contains(ids[i]) { return open(ids[i], inApp: false, paging: true) }
             from = i
         }
     }
 
     /// The HUD counters and ⌘J: opens the next of `ids` in the order they are visited.
     func jump(to ids: Set<String>) {
-        if let id = workspace.next(in: ids) { open(id) }
+        if let id = workspace.next(in: ids, on: showOverseer ? workspace.overseerId : nil) { openWaiting(id) }
     }
 
     /// ⌃Tab: back to the tile opened before this one, and again to return. Like ⌘[ ⌘], it stays in
@@ -622,6 +684,11 @@ final class AppModel {
     /// (⌘O again puts it away), with `question` put to it when there is one.
     func openOverseer(asking question: String? = nil) {
         if question == nil, showOverseer { return closeOverseer() }
+        showOverseerPanel(asking: question)
+    }
+
+    /// The overseer's panel on show, and left there if it already is (⌘J reaching the overseer).
+    private func showOverseerPanel(asking question: String? = nil) {
         guard workspace.overseer(asking: question) != nil else { return }
         workspace.overseerChat.markSeen()
         if let id = workspace.overseerId { workspace.acknowledge(id) }

@@ -3,15 +3,23 @@ import SwiftUI
 import TesseraHost
 import TesseraKit
 
+/// The Settings window's tabs. What leads to Settings picks the one it is about first
+/// (`AppModel.settingsTab`): left to itself the window opens on whichever was last shown.
+enum SettingsTab: Hashable {
+    case accounts, machines, fleet, agents, iPhone, general
+}
+
 struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
-        TabView {
-            ProvidersSettings().tabItem { Label("Accounts", systemImage: "creditcard") }
-            MachinesSettings().tabItem { Label("Machines", systemImage: "server.rack") }
-            FleetSettings().tabItem { Label("Fleet", systemImage: AgentFlavor.lloom.symbol) }
-            AgentsSettings().tabItem { Label("Agents", systemImage: AgentFlavor.agentDesk.symbol) }
-            RemoteSettings().tabItem { Label("iPhone", systemImage: "iphone") }
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
+        TabView(selection: Bindable(model).settingsTab) {
+            ProvidersSettings().tabItem { Label("Accounts", systemImage: "creditcard") }.tag(SettingsTab.accounts)
+            MachinesSettings().tabItem { Label("Machines", systemImage: "server.rack") }.tag(SettingsTab.machines)
+            FleetSettings().tabItem { Label("Fleet", systemImage: AgentFlavor.lloom.symbol) }.tag(SettingsTab.fleet)
+            AgentsSettings().tabItem { Label("Agents", systemImage: AgentFlavor.agentDesk.symbol) }.tag(SettingsTab.agents)
+            RemoteSettings().tabItem { Label("iPhone", systemImage: "iphone") }.tag(SettingsTab.iPhone)
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
         }
         .frame(width: 620, height: 520)
         // Native controls, in Tessera's type and colors rather than the system's.
@@ -53,8 +61,9 @@ struct ProvidersSettings: View {
                         if let budget = config.monthlyBudget {
                             Text("Budget $\(budget.formatted(.number.precision(.fractionLength(0))))").note()
                         }
-                        Button(role: .destructive) { usage.remove(id: config.id) } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { model.removeAccount(config.id, named: config.name) } label: { Image(systemName: "trash") }
                             .buttonStyle(.borderless)
+                            .named("Remove \(config.name)")
                     }
                 }
                 .onMove { usage.move(fromOffsets: $0, toOffset: $1) }
@@ -148,7 +157,12 @@ struct RemoteSettings: View {
                             .textSelection(.enabled)
                         Spacer()
                         Button(revealCode ? "Hide" : "Show") { revealCode.toggle() }
-                        Button("New Code") { server.regenerateCode() }
+                        Button("New Code") {
+                            if model.confirm("Make a new pairing code?", "Every iPhone paired with this Mac stops connecting "
+                                             + "until it is paired again with the new code.", button: "New Code") {
+                                server.regenerateCode()
+                            }
+                        }
                     }
                     .padding(Style.Space.xs)
                 }
@@ -216,14 +230,15 @@ struct GeneralSettings: View {
                     .onChange(of: workspace.autoTabsApply) { _, _ in workspace.save() }
                 Text("Sessions an agent starts (side sessions, forks, tiles it opens) always go in the tab of the one that started them, and move with it. With tabs kept organized, the steward's model (Agents) files everything else you haven't placed yourself, making tabs as needed and putting away the ones it made once they are empty. Tabs you made, and tiles you dragged onto a tab or back to All, stay where you put them. Without filing on its own, its moves wait in the tab strip.").note()
             }
-            Section("Claude & Codex apps") {
+            Section("Agent apps") {
                 Toggle("Move and resize app windows to match the opened tile", isOn: $workspace.placeNativeWindows)
                     .onChange(of: workspace.placeNativeWindows) { _, _ in workspace.save() }
                 Text("Off: bring the app forward and keep its window size and position.").note()
                 HStack {
                     Image(systemName: trusted ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(trusted ? Style.mint : Style.amber)
-                    Text(trusted ? "Accessibility access granted" : "Needs Accessibility access to move other apps' windows")
+                    Text(trusted ? "Accessibility access granted"
+                         : "Needs Accessibility access to move other apps' windows and to select a conversation in Antigravity")
                     Spacer()
                     if !trusted {
                         Button("Grant…") {
@@ -231,6 +246,9 @@ struct GeneralSettings: View {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { trusted = WindowPlacer.isTrusted }
                         }
                     }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    trusted = WindowPlacer.isTrusted
                 }
                 Stepper("Show sessions active in the last \(Int(workspace.agents.lookback / 3600)) hours",
                         value: Binding(get: { workspace.agents.lookback / 3600 }, set: { workspace.agents.lookback = $0 * 3600 }),
@@ -271,6 +289,7 @@ struct MachinesSettings: View {
                         if !v.isLocal {
                             Button(role: .destructive) { monitor.remove(id: v.id) } label: { Image(systemName: "trash") }
                                 .buttonStyle(.borderless)
+                                .named("Stop watching \(v.name)")
                         }
                     }
                 }

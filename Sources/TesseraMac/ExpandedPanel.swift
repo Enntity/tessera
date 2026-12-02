@@ -185,8 +185,8 @@ struct PanelHeader: View {
         HStack(spacing: Style.Space.gutter) {
             Image(systemName: info.flavor.symbol).foregroundStyle(Style.accent(info.flavor))
             if info.kind == .browser, let browser = workspace.browsers[info.id] {
-                Button { browser.webView.goBack() } label: { Image(systemName: "chevron.left") }
-                Button { browser.webView.goForward() } label: { Image(systemName: "chevron.right") }
+                Button { browser.webView.goBack() } label: { Image(systemName: "chevron.left") }.named("Back")
+                Button { browser.webView.goForward() } label: { Image(systemName: "chevron.right") }.named("Forward")
                 TextField("URL", text: $urlText)
                     .textFieldStyle(.plain)
                     .font(Style.mono(.label))
@@ -223,13 +223,14 @@ struct PanelHeader: View {
             .menuIndicator(.hidden)
             .tint(Style.dim)
             .fixedSize()
-            .help("More")
+            .named("More")
             .modifier(RenamePopover(info: info, isPresented: $renaming))
             headerButton(model.closeAction(for: info))
             // Closing ends the tile; going back doesn't. They sit apart.
             Hairline(.vertical).frame(height: Style.Space.xl)
             Button { model.collapse() } label: { Image(systemName: "arrow.down.right.and.arrow.up.left") }
                 .help("Back to board (⌘⏎)")
+                .accessibilityLabel("Back to board")
         }
         .buttonStyle(.plain)
         .font(Style.body)
@@ -242,7 +243,7 @@ struct PanelHeader: View {
 
     private func headerButton(_ action: TileAction) -> some View {
         Button(action: action.run) { Image(systemName: action.symbol) }
-            .help(action.title)
+            .named(action.title)
     }
 }
 

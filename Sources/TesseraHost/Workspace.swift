@@ -43,8 +43,17 @@ public final class Workspace {
     public var awaySince = Date()
     public private(set) var presets: [LaunchPreset] = LaunchCatalog.known
     /// Desktop agent apps on this Mac that can start conversations from Tessera.
-    public let installedApps: [AgentApp] = AgentApp.allCases.filter {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) != nil
+    public private(set) var installedApps: [AgentApp] = AgentApp.allCases.filter(Workspace.isInstalled)
+
+    public nonisolated static func isInstalled(_ app: AgentApp) -> Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) != nil
+    }
+
+    /// Reads which agent apps are installed again (when Tessera comes to the front: one may have
+    /// been installed or removed since launch).
+    public func refreshInstalledApps(isInstalled: (AgentApp) -> Bool = Workspace.isInstalled) {
+        let found = AgentApp.allCases.filter(isInstalled)
+        if found != installedApps { installedApps = found }
     }
 
     /// Always a tile the board shows, or nil on an empty board (see `reconcileSelection`).
@@ -156,7 +165,7 @@ public final class Workspace {
     public func start() {
         restore()
         observe({ [weak self] in
-            let tiles = self?.taskTiles ?? []
+            let tiles = self?.queueTiles ?? []
             let board = self?.boardTiles ?? []
             var state = BoardState(tiles)
             // The overseer counts where it waits (asking, failed: the lane and ⌘J lead to it) —
@@ -269,13 +278,13 @@ public final class Workspace {
 
     // MARK: Tiles
 
+    /// The tile's own state, before what its linked sessions add to it.
+    private func ownInfo(_ id: String) -> TileInfo? {
+        terminals[id]?.info ?? browsers[id]?.info ?? agents.session(id).map(agentInfo)
+    }
+
     public func info(_ id: String) -> TileInfo? {
-        var info: TileInfo
-        if let t = terminals[id] { info = t.info } else if let b = browsers[id] { info = b.info } else if let a = agents.session(id) {
-            info = agentInfo(a)
-        } else {
-            return nil
-        }
+        guard var info = ownInfo(id) else { return nil }
         // Agent terminals take their title from the origin: the bound session's own store when
         // one is known, else what the program itself last set (OSC). Tessera names (customTitle)
         // apply only to shell and custom flavors, and Accord records never title them.
@@ -285,12 +294,14 @@ public final class Workspace {
         }
         info.summary = accord.summaries[id] ?? steward.summaries[id]?.summary
         info.needs = steward.summaries[id]?.needs ?? steward.brief?.attention.first { $0.id == id }?.why
-        let children = relatedSessions(id)
-        if let waiting = children.first(where: { agentInfo($0).activity == .needsInput }) {
+        // A linked session is not on the board itself: its question shows here, in the line the
+        // lane and the tile read, and is new for as long as it is new there.
+        let children = relatedSessions(id).map(agentInfo)
+        if let asking = children.asking(behind: info.activity) {
             info.activity = .needsInput
-            info.needs = waiting.snapshot.detail ?? waiting.title
-            info.attention = true
-        } else if children.contains(where: { agentInfo($0).activity == .working }), ![TileActivity.needsInput,.failed].contains(info.activity) {
+            info.detail = asking.lineForParent
+            info.attention = asking.attention
+        } else if children.contains(where: { $0.activity == .working }), ![TileActivity.needsInput,.failed].contains(info.activity) {
             info.activity = .working
         }
         if info.needs?.isEmpty == true { info.needs = nil }
@@ -315,6 +326,26 @@ public final class Workspace {
     public var allTiles: [TileInfo] { order.compactMap(info) }
     public var taskIDs: [String] { order.filter { linkedConversation($0) == nil } }
     public var taskTiles: [TileInfo] { taskIDs.compactMap(info) }
+
+    /// What the Needs-you queue is built from: the tasks, and linked sessions whose failure is
+    /// unseen. A linked session's question shows on the tile it reports to; its failure can't (a
+    /// failed tile is a terminal whose program ended, with Restart offered everywhere), so it
+    /// stands in the queue as itself.
+    public var queueTiles: [TileInfo] {
+        order.compactMap { id in
+            guard linkedConversation(id) != nil else { return info(id) }
+            return agents.session(id).map(agentInfo).flatMap { $0.activity == .failed && $0.isUnseen ? $0 : nil }
+        }
+    }
+
+    /// What a notification can be about: every tile and linked session, as itself. A tile showing
+    /// a linked session's question leaves the announcing to that session.
+    public var announcedTiles: [TileInfo] { allTiles.filter { askingChild(of: $0.id) == nil } }
+
+    /// The linked session whose question tile `id` shows as its own, if it shows one.
+    private func askingChild(of id: String) -> TileInfo? {
+        ownInfo(id).flatMap { relatedSessions(id).map(agentInfo).asking(behind: $0.activity) }
+    }
 
     /// The board's tiles for counting and display: every task but the overseer, which lives in
     /// its own panel, not the grid. (`state`'s waiting sets still include it — the lane and ⌘J
@@ -648,7 +679,9 @@ public final class Workspace {
             return hiddenTiles.map(\.id).filter(groups.members(of: tab).contains)
         }
         return (command.everyTab ? order : visibleIds).filter { id in
-            info(id).map { command.applies(to: $0, suspended: isSuspended(id)) } ?? false
+            // The overseer is not one of the board's terminals: Shut Down All leaves it running.
+            if command == .shutDownAll, id == overseerId { return false }
+            return info(id).map { command.applies(to: $0, suspended: isSuspended(id)) } ?? false
         }
     }
 
@@ -660,8 +693,15 @@ public final class Workspace {
     }
 
     public func move(_ id: String, before target: String) {
-        guard id != target, let from = order.firstIndex(of: id) else { return }
-        boardSort = .manual
+        guard id != target, order.contains(id) else { return }
+        // Dragging makes the order the user's own, starting from the one on screen: the stored
+        // order was never shown while the board sorted itself, and switching to it would move
+        // every tile at once.
+        if boardSort != .manual {
+            order = Self.taskOrder(order, recent: recentlyUsed, activity: arrivalActivity)
+            boardSort = .manual
+        }
+        guard let from = order.firstIndex(of: id) else { return }
         order.remove(at: from)
         let to = order.firstIndex(of: target) ?? order.endIndex
         order.insert(id, at: to)
@@ -798,12 +838,17 @@ public final class Workspace {
 
     // MARK: Selection and the open tile
 
-    /// Selects a tile. When the board isn't showing it, the filter is dropped, and if it is in
-    /// another tab, the view goes to All.
+    /// Selects a tile. When it is in another tab the view goes to that tab (All, for a tile in
+    /// none), and a filter that still hides it is dropped.
     public func select(_ id: String) {
         guard exists(id) else { return }
-        if !visibleIds.contains(id) { query = BoardQuery() }
-        if !visibleIds.contains(id) { filter = .all }
+        // A linked session is on show where its parent is.
+        let shown = linkedConversation(id) ?? id
+        // (The overseer is in no tab and never on the board: nothing has to change to show it.)
+        if shown != overseerId {
+            if !tabIds.contains(shown) { filter = groups.group(of: shown).map { .group($0.id) } ?? .all }
+            if !visibleIds.contains(shown) { query = BoardQuery() }
+        }
         selectedId = id
     }
 
@@ -878,7 +923,9 @@ public final class Workspace {
     /// Opens a tile: zoomed open on the board, or, for a Claude, Codex, or Enntity ZCode conversation whose app is
     /// installed, straight in that app, placed at `rect` (AppKit screen coordinates). `inApp: false`
     /// keeps such a conversation in Tessera, as its transcript. An id not on the board opens nothing.
-    public func open(_ id: String, inApp: Bool = true, nativeAt rect: CGRect? = nil) {
+    /// `paging` (⌘[ ⌘] and the arrows with a tile open) leaves "Recently opened" as it is: moving
+    /// each tile paged to up to the front would turn the next step back to where it came from.
+    public func open(_ id: String, inApp: Bool = true, nativeAt rect: CGRect? = nil, paging: Bool = false) {
         guard exists(id) else { return }
         // A LLooM job opens the conversation of the agent reporting it, when that is on the board.
         if inApp, let conversation = linkedConversation(id) {
@@ -886,9 +933,11 @@ public final class Workspace {
             return open(conversation, inApp: true, nativeAt: rect)
         }
         opened.note(id)
-        recentlyUsed.removeAll { $0 == id }; recentlyUsed.insert(id,at:0)
-        recentlyUsed = Array(recentlyUsed.prefix(200))
-        Preferences.store.set(recentlyUsed,forKey:"tessera.recentTasks")
+        if !paging {
+            recentlyUsed.removeAll { $0 == id }; recentlyUsed.insert(id,at:0)
+            recentlyUsed = Array(recentlyUsed.prefix(200))
+            Preferences.store.set(recentlyUsed,forKey:"tessera.recentTasks")
+        }
         if app(opening: id, inApp: inApp) != nil {
             collapse()
             select(id)
@@ -954,6 +1003,8 @@ public final class Workspace {
         guard let id = expandedId else { return }
         expandedId = nil
         setViewed(id, isOnShow(id))
+        // A linked session leaves the board with its panel: its parent is where the user was.
+        if selectedId == id, let parent = linkedConversation(id) { selectedId = parent }
         reconcileSelection()
     }
 
@@ -969,16 +1020,24 @@ public final class Workspace {
     public func terminalAsking(_ id: String) -> Bool { terminals[id]?.info.activity == .needsInput }
 
     /// Takes a tile out of what needs the user without answering it (Mark as Seen, Dismiss): its
-    /// result counts as seen, its question as set aside until the next one. A question one of
-    /// its linked sessions asks is set aside with it.
+    /// result counts as seen, its question as set aside until the next one. A linked session's
+    /// question it was showing is set aside with it (another one's, not yet shown, shows next).
     public func dismiss(_ id: String) {
+        let shown = askingChild(of: id)?.id
         acknowledge(id)
         desk.setAside(id)
         terminals[id]?.dismissQuestion()
         if agents.sessions[id] != nil { agentDismissed[id] = Date() }
-        for child in relatedSessions(id) where agentInfo(child).activity == .needsInput {
-            dismiss(child.id)
-        }
+        if let shown { dismiss(shown) }
+    }
+
+    /// Where "take me to what is waiting" leads for a tile (the lane, ⌘J, a notification): the
+    /// linked session whose question it shows, or a linked session that is itself what waits, in
+    /// its own panel (`inApp` false: opened as a tile it leads to its parent); otherwise the
+    /// tile, opened as it always is.
+    public func waitingTarget(_ id: String) -> (id: String, inApp: Bool) {
+        if let child = askingChild(of: id) { return (child.id, false) }
+        return (id, linkedConversation(id) == nil)
     }
 
     private func setViewed(_ id: String, _ viewed: Bool) {
@@ -989,14 +1048,17 @@ public final class Workspace {
 
     /// The next of `ids` to visit (the HUD counters, ⌘J): the first, or moving on from the tile the
     /// user is on once they have seen it — as they have an app conversation that opened in its app.
-    public func next(in ids: Set<String>) -> String? {
+    /// The user is on the selection unless `on` says otherwise (the overseer, while its panel
+    /// shows: it is never selected); on a linked session, they are on the tile it reports to.
+    public func next(in ids: Set<String>, on: String? = nil) -> String? {
+        let at = on ?? selectedId, parent = at.flatMap(linkedConversation)
         // Opened, the tile last visited may have stopped waiting: it is passed as it was then.
-        let current = visited?.id == selectedId ? visited : selectedId.flatMap(info)
+        let current = visited.flatMap { [at, parent].contains($0.id) ? $0 : nil } ?? (parent ?? at).flatMap(info)
         visited = ids.compactMap(info).next(after: current).flatMap(info)
         return visited?.id
     }
 
-    /// Claude, Codex, and Enntity ZCode conversations open straight in their app; Tessera's transcript panel is only
+    /// Claude, Codex, Enntity ZCode and Antigravity conversations open straight in their app; Tessera's transcript panel is only
     /// for when that app isn't installed, or when asked for. (dsh's live page lives in the panel.)
     public func opensInApp(_ id: String) -> Bool { app(opening: id) != nil }
 
@@ -1011,6 +1073,39 @@ public final class Workspace {
         if a.flavor == .dsh { return openDsh(a) }
         guard let app = AgentApp(flavor: a.flavor) else { return }
         WindowPlacer.open(a.openURL, bundleID: app.bundleID, placeAt: placeNativeWindows ? rect : nil)
+        if a.openURL == nil, let row = a.openRow { select(row: row, in: app) }
+    }
+
+    /// An app with no link to a conversation (Antigravity) has the conversation's row in its own
+    /// list pressed instead, which takes Accessibility access. What stops it is said, once the app
+    /// is in front: the app showing some other conversation would otherwise look like a mistake.
+    private func select(row: String, in app: AgentApp) {
+        let name = app.flavor.displayName
+        let selecting = WindowPlacer.select(row: row, bundleID: app.bundleID) { [weak self] outcome in
+            MainActor.assumeIsolated {
+                switch outcome {
+                case .selected: break
+                case .notListed: self?.onNote?("\(name) doesn't list this conversation in its sidebar, so it couldn't be selected there")
+                case .timedOut: self?.onNote?("\(name)'s conversation list didn't come up, so the conversation couldn't be selected there")
+                }
+            }
+        }
+        guard !selecting else { return }
+        onNote?("Selecting a conversation in \(name) needs Accessibility access (Settings ▸ General)")
+        if !askedForAccessibility {
+            askedForAccessibility = true
+            WindowPlacer.requestTrust()
+        }
+    }
+
+    /// The system's Accessibility prompt is shown once a run, the first time it would have helped.
+    @ObservationIgnored private var askedForAccessibility = false
+
+    /// The pointer or the selection is on a tile that may be opened next: an app whose
+    /// conversations are selected by their rows gets its list ready, which takes it a moment.
+    public func prepareToOpen(_ id: String) {
+        guard let a = agents.session(id), a.openRow != nil, let app = app(opening: id) else { return }
+        WindowPlacer.warmRows(bundleID: app.bundleID)
     }
 
     /// Opens or focuses an installed desktop app when its contract has no new-session link.
@@ -1265,7 +1360,9 @@ public final class Workspace {
 
     /// Delete a schedule from a tile menu or the overseer panel.
     public func cancelSchedule(_ id: String) {
-        Task { await accord.cancelSchedule(id) }
+        Task {
+            if await !accord.cancelSchedule(id) { onNote?("Accord didn't delete that schedule: it is still running.") }
+        }
     }
 
     /// The tile an Accord address speaks from on this board, if any: a tile's own session, or the
@@ -1365,6 +1462,19 @@ public final class Workspace {
         return .ok
     }
 
+    /// The close rules for tile `id` as it stands. The developer's own close leaves out what only
+    /// guards against an agent: their own typing, and reservations (`closeWarning` says those in
+    /// its own words).
+    private func closeCheck(_ id: String, activity: TileActivity, byDeveloper: Bool = false) -> CloseCheck {
+        let t = terminals[id]
+        return Self.closeCheck(isOverseer: id == overseerId, isDeskCard: id.hasPrefix(AgentDesk.idPrefix),
+                               isTerminal: t != nil, activity: activity, running: t?.isRunning ?? false,
+                               suspended: t?.isSuspended ?? false, isAgent: t != nil && isWakeableTerminal(id),
+                               foregroundProgram: t?.runsForegroundProgram ?? false,
+                               lastUserInputAt: byDeveloper ? nil : t?.lastUserInputAt,
+                               holds: byDeveloper ? [] : tileHolds(id))
+    }
+
     /// `close_tile` and `tessera close`: closes like the developer's own Close (toast, Undo) or
     /// dismisses a desk card. A busy tile is refused unless `force`, which asks the developer on
     /// a desk card first. Every outcome is logged with who asked.
@@ -1379,12 +1489,7 @@ public final class Workspace {
             return "Dismissed \(card.title)."
         }
         guard let info = info(id) else { throw AgentTools.Refusal("No such tile.") }
-        let t = terminals[id]
-        let check = Self.closeCheck(isOverseer: id == overseerId, isDeskCard: id.hasPrefix(AgentDesk.idPrefix),
-                                  isTerminal: t != nil, activity: info.activity, running: t?.isRunning ?? false,
-                                  suspended: t?.isSuspended ?? false, isAgent: t != nil && isWakeableTerminal(id),
-                                  foregroundProgram: t?.runsForegroundProgram ?? false, lastUserInputAt: t?.lastUserInputAt,
-                                  holds: tileHolds(id))
+        let check = closeCheck(id, activity: info.activity)
         let by = senderTile.map { "\(label) (tile \($0))" } ?? label
         func log(_ outcome: String, reason: String? = nil) {
             CloseLog.append(in: directory, tile: id, title: info.title, kind: info.kind.rawValue,
@@ -1455,10 +1560,48 @@ public final class Workspace {
             + "Accord releases \(resources.joined(separator: " and ")) 15 minutes later unless the agent comes back."
     }
 
-    /// The warning text before the developer's own close of tiles that hold reservations; nil
-    /// when nothing held is in the way and close proceeds as today.
-    public func closeWarning(for ids: [String]) -> String? {
-        Self.closeWarning(ids.compactMap { id in info(id).map { (title: $0.title, holds: tileHolds(id)) } })
+    /// The warning before the developer closes terminals in the middle of something: which, and
+    /// what Undo does and doesn't bring back. Nil when none is.
+    nonisolated static func busyWarning(_ tiles: [(title: String, reason: String)]) -> String? {
+        guard !tiles.isEmpty else { return nil }
+        // (A terminal's title is its program's to set: it is kept to a line's worth here.)
+        let named = tiles.prefix(4).map { "\($0.title.preview(60)) is \($0.reason)" }
+        let rest = tiles.count > named.count ? ["and \(tiles.count - named.count) more"] : []
+        let one = tiles.count == 1
+        return (named + rest).joined(separator: "; ") + ". Closing stops \(one ? "it" : "them"). "
+            + (one ? "Undo brings the tile back, and an agent's conversation with it" : "Undo brings the tiles back, and agents' conversations with them")
+            + ", but not what was running."
+    }
+
+    /// The terminals among `ids` whose own program a close or a shut-down would cut off, and what
+    /// each is doing (a tile that only shows a linked session's state is not one).
+    private func busy(among ids: [String]) -> [(id: String, reason: String)] {
+        ids.compactMap { id in
+            guard let t = terminals[id], case .busy(let reason) = closeCheck(id, activity: t.info.activity, byDeveloper: true) else { return nil }
+            return (id, reason)
+        }
+    }
+
+    public func busyTerminals(among ids: [String]) -> [String] { busy(among: ids).map(\.id) }
+
+    /// The warning text before the developer's own close: terminals it would stop in the middle of
+    /// something, and reservations it would orphan. Nil when it ends nothing, and close proceeds
+    /// unasked. `stops: false` leaves the first out (a close from the phone, which has no one at
+    /// the Mac to ask about the terminal it is looking at).
+    public func closeWarning(for ids: [String], stops: Bool = true) -> String? {
+        let stops = !stops ? nil : Self.busyWarning(busy(among: ids).compactMap { tile in info(tile.id).map { (title: $0.title, reason: tile.reason) } })
+        let holds = Self.closeWarning(ids.compactMap { id in info(id).map { (title: $0.title, holds: tileHolds(id)) } })
+        let parts = [stops, holds].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    /// What Shut Down All Terminals says before it stops `count` terminals, `busy` of them in the
+    /// middle of something.
+    public nonisolated static func shutDownWarning(count: Int, busy: Int) -> String {
+        let one = count == 1
+        return "This stops \(one ? "the 1 terminal" : "all \(count) terminals") on the board, in every tab"
+            + (busy > 0 ? "; \(busy) \(busy == 1 ? "is" : "are") in the middle of something" : "") + ". "
+            + "\(one ? "Its tile and conversation" : "Their tiles and conversations") stay, and Resume All Terminals starts \(one ? "it" : "them") again."
     }
 
     /// A hold's end as the developer reads it.
@@ -1643,6 +1786,10 @@ public final class Workspace {
     private func stewardDigests() -> [Steward.Digest] {
         let now = Date()
         return allTiles.filter { $0.flavor != .agentDesk }.map { tile in
+            // A linked session's words stay its own (its digest is kept from Accord): the tile's
+            // digest says what the tile itself says.
+            var tile = tile
+            tile.detail = ownInfo(tile.id)?.detail
             let text: String
             if let t = terminals[tile.id] {
                 text = t.terminal.screenTail(t.terminal.rows).joined(separator: "\n").trimmingCharacters(in: .newlines)
@@ -1676,10 +1823,28 @@ public final class Workspace {
         guard let colon = link.firstIndex(of: ":") else { return nil }
         let sessionId = String(link[link.index(after: colon)...])
         guard SessionResume.isSafeId(sessionId) else { return nil }
-        let candidates = [link] + terminals.filter { $0.value.sessionId == sessionId }.map(\.key)
-            + agents.sessions.filter { $0.value.session.resumeCommand?.split(separator: " ").contains(Substring(sessionId)) == true }.map(\.key)
+        let candidates = [link] + terminals.filter { $0.value.sessionId == sessionId }.map(\.key) + conversations(resuming: sessionId)
         return candidates.first { $0 != id && exists($0) && agents.session($0)?.flavor != .lloom }
     }
+
+    /// The app conversations whose resume command names `sessionId`. Putting the board together
+    /// asks this for every linked session, for every tile, so the words of every resume command
+    /// are indexed once and kept for the rest of this turn of the main queue (and dropped when
+    /// sessions come or go). A conversation's resume command never changes.
+    private func conversations(resuming sessionId: String) -> [String] {
+        let sessions = agents.sessions
+        if resumeIndex == nil {
+            var index: [Substring: [String]] = [:]
+            for (id, tile) in sessions {
+                for word in tile.session.resumeCommand?.split(separator: " ") ?? [] { index[word, default: []].append(id) }
+            }
+            resumeIndex = index
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.resumeIndex = nil } }
+        }
+        return resumeIndex?[Substring(sessionId)] ?? []
+    }
+
+    @ObservationIgnored private var resumeIndex: [Substring: [String]]?
 
     private func syncAgents() {
         let live = agents.sessions
@@ -1713,6 +1878,7 @@ public final class Workspace {
     }
 
     func agentsChanged() {
+        resumeIndex = nil
         syncAgents()
         if usage.codexRateLimits != agents.codexRateLimits { usage.codexRateLimits = agents.codexRateLimits }
     }

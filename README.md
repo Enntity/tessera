@@ -136,8 +136,15 @@ explicitly development candidates. The source includes the complete macOS featur
 - **Enntity ZCode sessions as tiles.** Recent local tasks from the fork's task index appear with
   their title, folder, status, and latest messages. Tessera reads the index and configured CLI
   session database without changing them; archived, deleted, remote, and delegated sessions stay
-  off the board. The ZCode chip filters these tiles. Opening one shows its transcript, with an
-  Open ZCode action to focus Enntity ZCode. The app currently has no per-conversation deep link.
+  off the board. The ZCode chip filters these tiles. Opening one opens that task in Enntity ZCode
+  (`enntity-zcode://session/open`, in builds of the fork that route it; older builds only come
+  forward). Show Transcript in the tile's menu keeps it in Tessera.
+
+- **Antigravity app conversations as tiles.** Recent top-level conversations from Antigravity's
+  own stores appear with their messages, tool runs and state. Antigravity has no link to a
+  conversation, so opening a card brings the app forward and presses that conversation's row in
+  its sidebar through Accessibility (Settings ▸ General ▸ Agent apps). Without that access, or
+  for a conversation the sidebar doesn't list, Tessera says so and Antigravity stays where it was.
 
 - **Shut down & resume.** Quit Tessera (or shut tiles down) and every agent comes back in the same
   conversation — including ones you typed into a shell yourself, and through your own launchers
@@ -164,7 +171,7 @@ explicitly development candidates. The source includes the complete macOS featur
   conversation's latest messages, a page's address) has every word, and lights the words up in
   titles and folders. ⏎ opens the first one, the arrows move among them, Esc shows everything
   again. Chips at the right of the tab strip narrow by state and kind — Needs you, Working,
-  Terminals, Claude, Codex, dsh, Web — each with how many tiles it would show; a chip appears only
+  Terminals, Claude, Codex, dsh, ZCode, Antigravity, Jobs, Web — each with how many tiles it would show; a chip appears only
   while it has something to narrow. Chips of one sort widen each other (Claude or Codex), the two
   sorts and the text narrow each other (Claude, working, "auth"), all within the tab you're on.
 
@@ -241,7 +248,7 @@ Every gesture means the same thing on every kind of tile.
 
 | Gesture | Action |
 |---|---|
-| Click a tile · ⏎ on the selection | Open it: terminals, web and dsh tiles zoom open in place (a docked one gets the keyboard where it is, in the dock); a Claude or Codex conversation opens in its app. With a panel open, a click on another tile goes straight to that one. A double-click is a click |
+| Click a tile · ⏎ on the selection | Open it: terminals, web and dsh tiles zoom open in place (a docked one gets the keyboard where it is, in the dock); a Claude, Codex, Enntity ZCode or Antigravity conversation opens in its app. With a panel open, a click on another tile goes straight to that one. A double-click is a click |
 | Click outside the panel (not on a tile) · ⌘⏎ · ⌘W | Back to the board; the tile stays selected. From a docked terminal or page too: it stays docked |
 | Esc | Back to the board from a transcript or a terminal that has ended. A live terminal or page gets the key itself (agents use it to interrupt) |
 | ⌘⏎ (board) | Open the selected tile |

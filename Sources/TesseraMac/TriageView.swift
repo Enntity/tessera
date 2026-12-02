@@ -136,6 +136,7 @@ struct TriageView: View {
             }
             .buttonStyle(.plain)
             .help("Close triage (esc)")
+            .accessibilityLabel("Close triage")
         }
         .padding(.horizontal, Style.Space.xl)
         .padding(.vertical, Style.Space.m)
@@ -150,7 +151,7 @@ struct TriageView: View {
                 QuickAnswers(id: info.id)
             } else if info.activity == .needsInput, info.flavor == .agentDesk, let options = desk.choices(for: info.id) {
                 ForEach(Array(options.enumerated()), id: \.offset) { i, option in
-                    keyButton("\(i + 1) \(option)", key: "\(i + 1)", color: Style.amber) {
+                    keyButton(option, key: "\(i + 1)", color: Style.amber) {
                         desk.respond(info.id, with: option)
                     }
                 }
@@ -175,7 +176,7 @@ struct TriageView: View {
             }
             Spacer(minLength: Style.Space.s)
             keyButton("Back", key: "←") { move(-1) }
-            keyButton("Open", key: "O") { model.open(info.id) }
+            keyButton("Open", key: "O") { model.openWaiting(info.id) }
             keyButton("Skip", key: "→") { move(1) }
         }
         .padding(.horizontal, Style.Space.xl)
@@ -250,7 +251,7 @@ struct TriageView: View {
         case .rightArrow: move(1); return .handled
         case .return:
             guard let info = current(in: model.workspace.state.queue) else { model.closeTriage(); return .handled }
-            if model.workspace.terminalAsking(info.id) { model.answer(info.id, with: .enter) } else { model.open(info.id) }
+            if model.workspace.terminalAsking(info.id) { model.answer(info.id, with: .enter) } else { model.openWaiting(info.id) }
             return .handled
         case .tab:
             // The desk question's reply field takes the keyboard.
@@ -268,7 +269,7 @@ struct TriageView: View {
             guard info.activity == .failed, let action = model.actions(for: info).first else { return .ignored }
             action.run()
             return .handled
-        case "o": model.open(info.id); return .handled
+        case "o": model.openWaiting(info.id); return .handled
         case "j": move(1); return .handled
         case "k": move(-1); return .handled
         case let keys where model.workspace.terminalAsking(info.id):

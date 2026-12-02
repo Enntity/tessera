@@ -23,7 +23,8 @@ struct AttentionLane: View {
             // As tall as the tab strip beside it, so the first row lines up with the first row of tiles.
             HStack(alignment: .firstTextBaseline, spacing: Style.Space.s) {
                 Text(TileActivity.needsYouLabel).micro()
-                let calling = asking.count + failed.count
+                // The Dock badge's number (the overseer included: its card says so, just below).
+                let calling = state.calling
                 if calling > 0 {
                     Text("\(calling)").font(Style.caption).foregroundStyle(Style.muted).contentTransition(.numericText())
                         .help("\(calling) asking or failed · \(review.count) to review")
@@ -32,6 +33,7 @@ struct AttentionLane: View {
                 if anythingWaiting {
                     Button { model.openTriage() } label: { Image(systemName: "rectangle.stack") }
                         .buttonStyle(.plain).foregroundStyle(Style.muted).help("Triage one at a time (⇧⌘J)")
+                        .accessibilityLabel("Triage")
                 }
                 if steward.config.enabled { stewardStatus(steward) }
             }
@@ -82,7 +84,7 @@ struct AttentionLane: View {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(Style.coral).help(why)
         default:
             Button { steward.refresh() } label: { Image(systemName: "sparkles") }
-                .buttonStyle(.plain).foregroundStyle(Style.muted).help("Brief again now")
+                .buttonStyle(.plain).foregroundStyle(Style.muted).named("Brief again now")
         }
     }
 
@@ -132,7 +134,7 @@ struct LaneCard<Line: View, Footer: View>: View {
             let hovering = hovering || model.debugHover == id
             #endif
             VStack(alignment: .leading, spacing: 0) {
-                Button { model.open(id) } label: {
+                Button { model.openWaiting(id) } label: {
                     VStack(alignment: .leading, spacing: Style.Space.xxs) {
                         HStack(spacing: Style.Space.xs) {
                             FlavorGlyph(info.flavor)
@@ -166,7 +168,7 @@ struct LaneCard<Line: View, Footer: View>: View {
                             .foregroundStyle(Style.ink)
                     }
                     .buttonStyle(.plain)
-                    .help(info.dismissLabel)
+                    .named(info.dismissLabel)
                     .padding(Style.Space.xs)
                     .transition(.opacity)
                 }
@@ -242,7 +244,7 @@ struct QuickAnswers: View {
     var body: some View {
         HStack(spacing: Style.Space.xs) {
             ForEach(QuickAnswer.allCases) { answer in
-                Button { model.answer(id, with: answer) } label: {
+                Button { model.answer(id, with: answer, byPointer: true) } label: {
                     Text(answer.label)
                         .font(Style.mono(.label, .bold))
                         .foregroundStyle(Style.amber)
@@ -337,6 +339,7 @@ struct ClosableSection: View {
                             Image(systemName: showClosable ? "chevron.down" : "chevron.right")
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(showClosable ? "Hide what can be put away" : "Show what can be put away")
                     }
                     .foregroundStyle(Style.muted)
                     .padding(.horizontal, Style.Space.s)
@@ -351,13 +354,13 @@ struct ClosableSection: View {
                                     }
                                     Spacer(minLength: 0)
                                     Button { model.workspace.steward.record("kept", tile: item.id, why: item.why) } label: { Image(systemName: "xmark") }
-                                        .buttonStyle(.plain).foregroundStyle(Style.muted).help("Keep it; don't suggest it again")
+                                        .buttonStyle(.plain).foregroundStyle(Style.muted).help("Keep it; don't suggest it again").accessibilityLabel("Keep")
                                     Button {
                                         guard canClose(item.id) else { return }
                                         model.workspace.steward.record("closed", tile: item.id, why: item.why)
                                         model.close(item.id)
                                     } label: { Image(systemName: "archivebox") }
-                                        .buttonStyle(.plain).foregroundStyle(Style.dim).help("Close or hide it")
+                                        .buttonStyle(.plain).foregroundStyle(Style.dim).named("Close or hide it")
                                 }
                                 .contentShape(Rectangle())
                                 .onTapGesture { model.open(item.id) }

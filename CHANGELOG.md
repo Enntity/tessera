@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+- Opening an Antigravity card selects that conversation in Antigravity. The app has no link to a
+  conversation, so Tessera presses the conversation's row in Antigravity's own sidebar through
+  Accessibility (the same access window placement uses; Settings ▸ General ▸ Agent apps). The
+  first selection takes about two seconds while Antigravity builds its list for Tessera; resting
+  the pointer on a card, or moving the selection to it, starts that early, and going through
+  several cards is immediate. When it can't be done the board says why: no Accessibility access,
+  or a conversation Antigravity doesn't list in its sidebar.
+- The board costs less while it sits. Codex titles, Accord reports, redaction for the steward and
+  session-id checks each repeated work every few seconds that is now done once.
+- Fixed: the first drag on a board sorted by recent use rearranged every tile, because the board
+  switched to a stored order it had never shown. Dragging now starts from the order on screen.
+- Fixed: with a tile open, ⌘] went back and forth between two tiles. Paging no longer moves each
+  tile paged to up to the front of a board sorted by recent use.
+- Fixed: going from one open tile to another with a double-click, the second click landed in the
+  new panel or closed it.
+- An Antigravity chip filters the app's conversations and `agy` terminals. A related session's
+  state reads in words in a tile's menu, and opening one from there behaves like any other open.
+  Notifications say "failed", not "is failed"; triage answer keys show their number once; the
+  Accessibility line in Settings follows System Settings when you come back.
+- Fixed: a question from a session linked to a tile (a job it started, a conversation reporting to
+  it) showed on the tile as "Waiting for an answer" with nothing asked, and a failed one showed
+  nowhere. The tile and its Needs-you row now say whose question it is and what it asks, and the
+  row, ⌘J, triage and a notification open that session, not the terminal it reports to. A linked
+  session that failed gets a row of its own under Failed until you have seen it.
+- Closing a terminal that is in the middle of something asks first: one that is working, asking or
+  starting, or a shell with a program running in it. Undo brings back the tile and an agent's
+  conversation, not the process, and the question says so. Idle tiles close as before. Shut Down
+  All Terminals says how many it stops and how many of those are busy before it does, and leaves
+  the overseer running.
+- Fixed: with the overseer asking, ⌘J opened its panel and the next ⌘J shut it, over and over,
+  so nothing waiting behind it was reached. ⌘J leaves the panel showing and goes on from it.
+- Fixed: with the overseer's panel or triage showing, ⌘T, ⌘F and ⌘J opened a tile or typed a
+  filter behind it. Whatever acts on the board puts the panel away first.
+- A live transcript no longer jumps to the bottom on every new line while you are scrolled up
+  reading. It follows only while its end is on screen; otherwise a Latest button takes you back.
+  (With tool runs folded, as in the overseer's panel, it also follows a run that ends the list.)
+- Fixed: in ⌘K, Accord's results arriving a moment after the rest moved the highlight onto a
+  different row. The highlight stays on the row it was on.
+- Removing an account, hiding the fleet and making a new pairing code ask first and say what goes
+  with them (the Keychain key; the saved address and key; every paired iPhone). Deleting an agent's
+  schedule asks too, and says so when Accord didn't delete it. Delete Tab asks when the tab has
+  tiles in it.
+- Fixed: "Other Host…", "Fleet Settings…", the accounts sidebar's + and the iPhone card opened
+  Settings on whichever tab was last shown. Each opens its own.
+- An agent's answer options in the lane show in full: side by side while they fit, otherwise one
+  to a row on up to three lines, each with its whole text under the pointer.
+- Smaller fixes. The lane's Reply field gives the keyboard back when you send or press Esc. An
+  answer typed in triage straight after the last one is no longer dropped (only a stray second
+  click is). Going to a tile in another tab (⌘J, ⌘K, a notification) goes to that tab instead of
+  All, and keeps a filter that still shows the tile. The Dock badge and the lane's header show the
+  same number, what is asking or has failed; results to look over are counted as "to review".
+  Icon-only buttons have names for VoiceOver. An agent app installed while Tessera runs is found
+  when you come back to Tessera. The File menu lists New Claude Code and New Codex only when they
+  are installed, and ⌘K no longer offers an app that would open without the text you typed.
+
 - Antigravity app conversations show what they say and what they're doing. Tessera reads the
   app's `conversation_summaries.db` and each conversation's step store (Antigravity 2.36) instead
   of its summary protobuf. Cards show your messages, the agent's replies, its tool runs (by the
@@ -11,8 +66,7 @@
   conversations take their first message as a title. Conversations the `agy` CLI ran, and
   subagents' runs, no longer get cards of their own: a CLI conversation is its tile's, and a
   subagent belongs to the conversation that started it. A store caught mid-write keeps the last
-  reading instead of dropping the cards. The app still has no link to a single conversation, so
-  opening a card brings Antigravity forward.
+  reading instead of dropping the cards.
 - `agy` tiles bind and resume conversations named with `-r` or `--resume` (agy 1.5's aliases for
   `--conversation`), and a signed-out `agy`'s login chooser shows as waiting on you, not idle.
 - Tabs keep themselves. Work an agent starts goes in the tab of the session that started it, and

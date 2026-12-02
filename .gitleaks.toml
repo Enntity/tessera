@@ -16,6 +16,13 @@ regexes = [
 ]
 
 [[allowlists]]
+description = "Synthetic redaction-test value"
+condition = "AND"
+paths = ['''^Tests/TesseraKitTests/OriginTitleTests\.swift$''']
+regexTarget = "secret"
+regexes = ['''^abcdef123456$''']
+
+[[allowlists]]
 description = "Verified SHA-256 values in the pinned Accord dependency manifests"
 condition = "AND"
 paths = ['''^Vendor/accord-lock\.json$''', '''^Vendor/Accord/vendor/messenger/upstream\.json$''']

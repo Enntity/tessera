@@ -183,7 +183,7 @@ public struct UsageRow: View {
                             Image(systemName: "plus.circle").font(Style.label).foregroundStyle(Style.dim)
                         }
                         .buttonStyle(.plain)
-                        .help("Top up / manage billing")
+                        .named("Top up / manage billing")
                     }
                 }
                 switch reading.status {

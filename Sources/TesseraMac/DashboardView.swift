@@ -243,6 +243,8 @@ struct HUDBar: View {
         }
         .buttonStyle(.plain)
         .help(help)
+        // The name without the key and the explanation the tooltip adds.
+        .accessibilityLabel(String(help.prefix { $0 != "(" && $0 != ":" }).trimmingCharacters(in: .whitespaces))
     }
 }
 
@@ -326,6 +328,7 @@ struct NewButton: View {
             .tint(Style.dim)
             .fixedSize()
             .help("Start anything, anywhere (⌘N)")
+            .accessibilityLabel("Start something else")
         }
         .font(Style.label)
         .foregroundStyle(Style.ink)
@@ -430,6 +433,7 @@ struct MachineStrip: View {
                 if !hosts.isEmpty { Divider() }
                 Button("Other Host…") {
                     model.showAddMachine = true
+                    model.settingsTab = .machines
                     openSettings()
                 }
             } label: {
@@ -439,7 +443,7 @@ struct MachineStrip: View {
             .menuIndicator(.hidden)
             .tint(Style.dim)
             .fixedSize()
-            .help("Watch another machine over SSH")
+            .named("Watch another machine over SSH")
             TimelineView(.everyMinute) { ctx in
                 Text(ctx.date, format: .dateTime.hour().minute())
                     .font(Style.mono(.body, .semibold))
@@ -519,6 +523,7 @@ struct TabStrip: View {
             } label: { Image(systemName:"arrow.up.arrow.down") }
             .menuStyle(.borderlessButton).frame(width:24).padding(.trailing,12)
             .help("Task order. Recently opened stays stable during background activity; dragging switches to manual.")
+            .accessibilityLabel("Task order")
         }
         .frame(height: Style.Metrics.strip)
         .chromeSurface(rule: .bottom)
@@ -546,6 +551,12 @@ struct TabStrip: View {
                                 renaming = group.id
                             }
                             Button("Delete Tab", role: .destructive) {
+                                // An empty tab is only a name; one with tiles took filing to make.
+                                let tiles = members.filter(workspace.exists).count
+                                guard tiles == 0 || model.confirm("Delete the tab “\(group.name)”?",
+                                                                  "Its \(tiles == 1 ? "tile stays" : "\(tiles) tiles stay") on the board, under All. "
+                                                                  + "The tab is not kept: to have it back, make it and file them again.",
+                                                                  button: "Delete Tab") else { return }
                                 withAnimation(Style.Motion.standard) { workspace.deleteGroup(group.id) }
                             }
                         }
@@ -567,6 +578,7 @@ struct TabStrip: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(Style.dim)
                 .help("New tab — then drag tiles onto it")
+                .accessibilityLabel("New tab")
                 .popover(isPresented: $naming) {
                     nameField("New tab") { name in model.onBoard { _ = $0.createGroup(named: name) } }
                 }

@@ -42,6 +42,21 @@ final class AttentionQueueTests: XCTestCase {
         XCTAssertEqual([ask].next(after: done), "ask")
     }
 
+    /// The palette's highlight: rows that arrive above it (Accord results) don't move it to another row.
+    func testAListSelectionStaysOnItsRow() {
+        let rows = ["tile-a", "run", "search"]
+        XCTAssertEqual(rows.selectionIndex(of: nil), 0)
+        XCTAssertEqual(rows.selection(moving: nil, by: 1), "run")
+        let arrived = ["tile-a", "shared-1", "shared-2", "run", "search"]
+        XCTAssertEqual(arrived.selectionIndex(of: "run"), 3)
+        XCTAssertEqual(arrived.selection(moving: "run", by: -1), "shared-2")
+        XCTAssertEqual(arrived.selection(moving: "search", by: 1), "search")
+        XCTAssertEqual(arrived.selection(moving: "tile-a", by: -1), "tile-a")
+        // A row that left (the query changed under it) falls back to the first.
+        XCTAssertEqual(rows.selectionIndex(of: "shared-1"), 0)
+        XCTAssertNil([String]().selection(moving: "run", by: 1))
+    }
+
     func testEveryWaitingTileSaysWhy() {
         XCTAssertEqual(tile("q", .needsInput, detail: "Allow command: rm -rf build/ ?").reason, "Allow command: rm -rf build/ ?")
         XCTAssertEqual(tile("f", .failed, detail: "exit 1").reason, "exit 1")
@@ -107,6 +122,27 @@ final class AttentionQueueTests: XCTestCase {
         XCTAssertEqual(state.waiting(in: ["d", "f", "i"]), .failed)
         XCTAssertEqual(state.waiting(in: ["d", "q"]), .needsInput)
         XCTAssertNil(state.waiting(in: ["w", "i", "f-seen"]))
+    }
+
+    /// The Dock badge and the lane's header show one number: what is asking or has failed. Results
+    /// to look over wait, they don't call.
+    func testCallingCountsQuestionsAndFailuresNotResults() {
+        let state = BoardState([tile("q", .needsInput), tile("f", .failed, attention: true), tile("seen", .failed),
+                                tile("d", .done, attention: true), tile("w", .working)])
+        XCTAssertEqual(state.calling, 2)
+        XCTAssertEqual(BoardState().calling, 0)
+    }
+
+    /// A click answers its row, which leaves; the next row slides under the pointer and the
+    /// second click of a double-click must not answer that one too. Keys are never held back.
+    func testTheAnswerShieldHoldsBackOnlyAStrayClick() {
+        let start = Date(timeIntervalSince1970: 100)
+        var shield = AnswerShield()
+        XCTAssertTrue(shield.allows("a", byPointer: true, at: start, within: 0.5))
+        XCTAssertFalse(shield.allows("b", byPointer: true, at: start.addingTimeInterval(0.2), within: 0.5))
+        XCTAssertTrue(shield.allows("a", byPointer: true, at: start.addingTimeInterval(0.3), within: 0.5), "the same row again is meant")
+        XCTAssertTrue(shield.allows("b", byPointer: false, at: start.addingTimeInterval(0.4), within: 0.5), "a key is meant")
+        XCTAssertTrue(shield.allows("c", byPointer: true, at: start.addingTimeInterval(1), within: 0.5))
     }
 
     /// A tile that is never a result to review — the overseer, whose card stands for it — leaves
@@ -235,7 +271,7 @@ final class BoardQueryTests: XCTestCase {
         XCTAssertEqual(holdings[.codex], ["codex", "codex-done"])
         XCTAssertEqual(holdings[.dsh], ["dsh"])
         XCTAssertEqual(holdings[.web], ["page"])
-        XCTAssertEqual(BoardQuery.Chip.allCases.map(\.label), ["Needs you", "Working", "Terminals", "Claude", "Codex", "dsh", "ZCode", "Jobs", "Web"])
+        XCTAssertEqual(BoardQuery.Chip.allCases.map(\.label), ["Needs you", "Working", "Terminals", "Claude", "Codex", "dsh", "ZCode", "Antigravity", "Jobs", "Web"])
     }
 
     func testAnEmptyQueryShowsEverythingInOrder() {

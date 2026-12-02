@@ -234,7 +234,12 @@ public enum SessionResume {
 
     /// Session ids are interpolated into shell commands; only plain ids pass.
     public static func isSafeId(_ id: String) -> Bool {
-        !id.isEmpty && id.count <= 128 && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+        // By bytes: this runs for every session on every scan, and going character by character
+        // (with Unicode properties looked up for each) made it one of the scan's larger costs.
+        let bytes = id.utf8
+        return !bytes.isEmpty && bytes.count <= 128 && bytes.allSatisfy {
+            ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2D || $0 == 0x5F
+        }
     }
 
     private static func strip(_ words: [String], flags: Set<String>, switches: Set<String>) -> [String] {
