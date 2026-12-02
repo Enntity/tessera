@@ -21,7 +21,7 @@ final class ConversationRowsTests: XCTestCase {
     private func window(_ pages: Node...) -> Node { Node("AXWindow", nil, [Node("AXGroup", nil, pages)]) }
 
     func testOnlyAntigravityNamesARow() {
-        XCTAssertEqual(AgentApp.antigravity.conversationRow("6696c862-2924-45f3"), "/c/6696c862-2924-45f3")
+        XCTAssertEqual(AgentApp.antigravity.conversationRow("0a1b2c3d-4e5f-4a6b"), "/c/0a1b2c3d-4e5f-4a6b")
         XCTAssertNil(AgentApp.antigravity.conversationRow("../settings"))
         XCTAssertNil(AgentApp.antigravity.conversationRow(""))
         for app in AgentApp.allCases where app != .antigravity { XCTAssertNil(app.conversationRow("abc")) }
