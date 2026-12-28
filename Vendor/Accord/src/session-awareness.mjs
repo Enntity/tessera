@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // State/fingerprint/settle semantics adapted from Tessera Steward and AgentDesk.
 import { hash, id, integer, requireThat, text, token } from "./common.mjs";
-import { applyRetirement, enqueueLifecycle, lifecycleFor, parseLifecycle, lifecycleDefaults } from "./lifecycle.mjs";
+import { applyRetirement, enqueueLifecycle, lifecycleFor, parseLifecycle, lifecycleDefaults, transferHolds } from "./lifecycle.mjs";
 
 export const awarenessSchema = `
 CREATE TABLE remote_routes(actor TEXT PRIMARY KEY REFERENCES actors(id),authority TEXT NOT NULL,session_id TEXT NOT NULL);
@@ -101,8 +101,7 @@ export class SessionAwareness {
       .prepare("UPDATE session_views SET retired_at=NULL,retired_reason=NULL WHERE id=? AND retired_at IS NOT NULL")
       .run(subject).changes;
     if (changed) {
-      // Revival within grace reclaims the same claims and generations; nothing
-      // transfers to a successor, which has to reserve again.
+      // Revival within grace reclaims the same claims and generations.
       for (const r of this.db
         .prepare(`SELECT r.id reservation, c.id claim FROM reservations r JOIN claims c ON c.task_id=r.task_id
           WHERE c.actor=? AND c.state IN ('preparing','running') AND r.orphaned_at IS NOT NULL`)
@@ -147,8 +146,20 @@ export class SessionAwareness {
         .run(body.source, body.externalId, body.actor);
       // A rebound conversation belongs to the new actor; the displaced one is
       // retired with a successor pointer so stale addresses still resolve.
-      if(prior&&prior.actor!==body.actor)
+      if(prior&&prior.actor!==body.actor) {
+        // Binding proves the new owner live, even one an earlier rebind had retired.
+        this.revive(body.actor);
+        // Holds follow the conversation only when it was the prior session's last one;
+        // otherwise they may belong to the work still going on in another.
+        if(body.source!=='tessera'&&!this.db.prepare("SELECT 1 FROM session_bindings WHERE actor=? AND source!='tessera'").get(prior.actor)&&this.db.prepare('SELECT 1 FROM sessions WHERE id=? AND closed_at IS NULL').get(prior.actor)) {
+          transferHolds(this.db,(kind,data)=>this.store.emit(kind,data),prior.actor,body.actor);
+          this.db.prepare('UPDATE remote_reservations SET actor=? WHERE actor=?').run(body.actor,prior.actor);
+          // Told even when the prior session already retired: its hold elsewhere may be in its grace.
+          const label=this.db.prepare('SELECT coalesce(p.label,s.label) label FROM sessions s LEFT JOIN participants p ON p.actor=s.id WHERE s.id=?').get(body.actor).label;
+          enqueueLifecycle(this.db,this.store.now(),prior.actor,'retired',{reason:'superseded',successor:body.actor,inherits:true,label});
+        }
         this.retireRow(prior.actor,{reason:'superseded',successor:body.actor});
+      }
       return { bound: true, ...(prior&&prior.actor!==body.actor?{superseded:prior.actor}:{}) };
     });
   }
@@ -375,7 +386,8 @@ export class SessionAwareness {
         integer(body.sourceProgressAt, "sourceProgressAt", 0, now + 86400000);
       }
       const revision = (old?.revision ?? 0) + (changed ? 1 : 0),
-        progress = changed ? (body.sourceProgressAt == null ? now : Math.min(body.sourceProgressAt, now)) : old.progress_at;
+        // Observers read bounded windows, so a late report may carry an older clock.
+        progress = changed ? Math.max(old?.progress_at ?? 0, Math.min(body.sourceProgressAt ?? now, now)) : old.progress_at;
       // A host-observed exit is positive end evidence. Bound actors retire
       // only when the reporter owns the observation: another adapter's exit
       // report must not retire sessions it does not own. This also runs for a
@@ -477,7 +489,7 @@ export class SessionAwareness {
         .run(session, session);
       if (changed) {
         this.index(session);
-        this.store.emit("session.observed", {
+        if (!old || old.state !== state || old.private !== Number(privacy)) this.store.emit("session.observed", {
           session,
           revision,
           state,

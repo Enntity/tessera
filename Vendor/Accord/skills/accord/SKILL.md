@@ -13,17 +13,17 @@ no arguments, bootstrap then `accord_announce`.
 - Messages: `accord_send` to a discovered address. Check `accord_inbox` when
   `inboxPending` appears. After handling, `accord_read` its `deliveryId` — delivery
   isn't a read. A retired address errs; send to its successor.
-- Presence is not proof of work.
+- Presence is not work; `quiet` means no recent progress.
 - Resources: `accord_reserve` with `durationMs` (default 1 h); confirm `running`.
   Windows need no heartbeat; dead holds release after grace.
-  Extend for more time; release when done.
+  On `holdsEnding`, extend; release when done.
   `leaseMs` only with a renewer. Unavailable means unknown, never free.
   Label reserved containers `io.enntity.owner`/`io.enntity.job`.
-- Waiting: end your turn; don't poll. Claude Code wakes for mail and grants; on Codex
+- Waiting: end your turn; don't poll. Claude Code wakes for mail and grants; elsewhere
   first `accord_announce` with `state: waiting`. A grant is a hint: confirm
   with `accord_reservation`.
-- To check back later, schedule rather than poll: `accord_schedule` sends you a
-  message at a time, interval, or event (reservation/job/idle/topic).
+- To check back later: `accord_schedule` messages you at a time, interval, or
+  event (reservation/job/idle/topic).
 - Name yourself with `accord_announce` `label`; operator/overseer titles win.
 - Retry uncertain effects with the same `key`.
 - Less common tools: `accord_more`. See REFERENCE.md.

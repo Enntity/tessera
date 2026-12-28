@@ -221,10 +221,11 @@ export class TranscriptObserver {
             await handle.read(tail, 0, tail.length, start);
             // Adjacent windows form one byte stream: joining before UTF-8
             // decoding also preserves a multibyte character at the boundary.
-            const lines=start===head.length
+            const contiguous=start===head.length;
+            const tailLines=contiguous?[]:tail.toString('utf8').split('\n').slice(1,-1);
+            const lines=contiguous
               ? Buffer.concat([head,tail]).toString('utf8').split('\n').slice(0,-1)
-              : [...head.toString('utf8').split('\n').slice(0,-1),
-                ...tail.toString('utf8').split('\n').slice(1,-1)];
+              : [...head.toString('utf8').split('\n').slice(0,-1),...tailLines];
             const report = parseTranscript(root.source, lines, {
               externalId: basename(path, ".jsonl"),
               now: this.now(),
@@ -236,6 +237,17 @@ export class TranscriptObserver {
               continue;
             }
             if(old){this.fingerprints.set(path,fingerprint);continue;}
+            // Past the first import, a detached head only identifies the session.
+            // Its events are history: replaying them would report the session's
+            // start as its latest activity whenever the tail has nothing readable.
+            const view=contiguous?null:this.awareness.db
+              .prepare('SELECT state,location FROM session_views WHERE source=? AND external_id=?')
+              .get(root.source,report.externalId);
+            if(view){
+              const recent=parseTranscript(root.source,tailLines,{location:view.location,now:this.now()});
+              Object.assign(report,{events:recent.events,progressAt:recent.progressAt,location:recent.location,
+                state:recent.state==='unknown'?view.state:recent.state});
+            }
             // Receipt time is distinct from the source's last meaningful event time.
             this.awareness.report(this.actor, {
               ...report,

@@ -3,6 +3,8 @@
 // Retirement is durable bookkeeping only: rows stay readable by id, and only
 // fresh authenticated activity clears it.
 import { requireThat, integer } from "./common.mjs";
+// Work with no reported progress for this long is quiet, whatever its last state said.
+export const quietAfterMs = 1800000;
 export const lifecycleDefaults = { observedRetireMs: 86400000, joinedRetireMs: 259200000, notify: [] };
 // An orphaned hold releases after this grace; a resource may shorten or
 // lengthen it through its manifest. Cooperative age-out defaults to 30 days.
@@ -23,12 +25,30 @@ export function orphanClaims(db, emit, now, actor, reason) {
   }
 }
 
+// A conversation that reconnects under a new identity is the same holder, so its
+// unfinished reservations move with it: same claim, same generation, one owner.
+// Only a trusted native binding may call for this; a tile is a place, not a holder.
+export function transferHolds(db, emit, from, to) {
+  const active = "('queued','preparing','running','recovering','releasing','cancelling')";
+  const moved = db
+    .prepare(`SELECT r.id reservation, r.task_id task, c.id claim FROM reservations r JOIN tasks t ON t.id=r.task_id
+      LEFT JOIN claims c ON c.task_id=t.id AND c.state!='closed' WHERE r.actor=? AND t.state IN ${active}`)
+    .all(from);
+  for (const r of moved) {
+    db.prepare("UPDATE reservations SET actor=?,orphaned_at=NULL,orphan_reason=NULL WHERE id=?").run(to, r.reservation);
+    if (r.claim) db.prepare("UPDATE claims SET actor=? WHERE id=?").run(to, r.claim);
+    emit("reservation.transferred", { reservation: r.reservation, ...(r.claim ? { claim: r.claim } : {}), from, to });
+  }
+  db.prepare("UPDATE manager_requests SET actor=? WHERE actor=? AND state NOT IN ('released','cancelled','failed')").run(to, from);
+  return moved.length;
+}
+
 // A retired or revived local session tells each linked host once, so remote
 // actors that speak for it release or reclaim their holds. The dedupe index
 // collapses a repeated enqueue inside the same millisecond; the receiver
 // applies idempotently either way.
-export function enqueueLifecycle(db, now, session, event, { reason = "", successor = "" } = {}) {
-  const payload = JSON.stringify({ session, event, ...(reason ? { reason } : {}), ...(successor ? { successor } : {}), at: now });
+export function enqueueLifecycle(db, now, session, event, { reason = "", successor = "", inherits = false, label } = {}) {
+  const payload = JSON.stringify({ session, event, ...(reason ? { reason } : {}), ...(successor ? { successor } : {}), ...(inherits ? { inherits, label } : {}), at: now });
   for (const link of db.prepare("SELECT authority FROM links").all())
     db.prepare("INSERT OR IGNORE INTO lifecycle_outbox(authority,session_id,event,reason,successor,at,payload,state,created_at) VALUES(?,?,?,?,?,?,?,'queued',?)")
       .run(link.authority, session, event, reason, successor, now, payload, now);

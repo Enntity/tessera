@@ -2,6 +2,8 @@
 // Host workload observation: GPU processes, running containers and trusted
 // provider reports, surfaced on resources as observations — never ownership.
 // Linux only; elsewhere the collectors report unavailable instead of failing.
+import { nvidiaQuery } from './windows-gpu.mjs';
+import { boundedProbe } from './bounded-probe.mjs';
 import fs from 'node:fs/promises';
 import { posix } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -49,7 +51,7 @@ export function containerOf(cgroup){
 // migration is needed. Senders re-report every minute; a restart just means a
 // few seconds without observations.
 const STATES=['running','starting','stopping','stopped','suspended','failed','unknown'];
-export function createWorkloads({platform=process.platform,run=probe,files=fs,now=Date.now,cacheMs=10000}={}){
+export function createWorkloads({platform=process.platform,run=probe,files=fs,now=Date.now,cacheMs=10000,processTimeoutMs=1100,sampleTimeoutMs=1400}={}){
   const reports=new Map();
   function report(actor,args={}){
     requireThat(actor?.role==='admin','FORBIDDEN','Operator required',403);
@@ -77,12 +79,13 @@ export function createWorkloads({platform=process.platform,run=probe,files=fs,no
     for(const r of reports.values()){if(r.expiresAt>at)live.push(r);else reports.delete(r.source);}
     return live;
   }
+  const processes=boundedProbe(()=>nvidiaQuery(()=>run('nvidia-smi',['--query-compute-apps=pid,process_name,used_memory,gpu_uuid','--format=csv,noheader,nounits'],processTimeoutMs),processTimeoutMs),processTimeoutMs);
   async function collect(){
     if(platform!=='linux')return {sampledAt:now(),gpu:'unavailable',docker:'unavailable',reason:'platform',containers:[],processes:[]};
     const sample={sampledAt:now(),containers:[],processes:[]};
     let procs=[],containers=[];
     try{
-      const {stdout}=await run('nvidia-smi',['--query-compute-apps=pid,process_name,used_memory,gpu_uuid','--format=csv,noheader,nounits'],3000);
+      const {stdout}=await processes();
       procs=parseComputeApps(stdout);sample.gpu='available';
     }catch{sample.gpu='unavailable';}
     try{
@@ -114,8 +117,10 @@ export function createWorkloads({platform=process.platform,run=probe,files=fs,no
     if(!flight)flight=collect().then(value=>{cached={at:now(),value};return value;},()=>(cached??{value:{sampledAt:now(),gpu:'unavailable',docker:'unavailable',reason:'collect-failed',containers:[],processes:[]}}).value).finally(()=>{flight=null;});
     return flight;
   }
+  // Reports are already in memory: a slow scan must not hide them. Its result serves a later read.
+  const scan=boundedProbe(sample,sampleTimeoutMs);
   async function read(){
-    const s=await sample();
+    const s=await scan().catch(()=>({sampledAt:now(),gpu:'unavailable',docker:'unavailable',reason:'collector-timeout',containers:[],processes:[]}));
     return {...s,reports:activeReports().map(r=>({source:r.source,reportedAt:r.reportedAt,expiresAt:r.expiresAt,items:r.items}))};
   }
   return {collect,sample,read,report,activeReports};

@@ -38,7 +38,8 @@ export async function enrollProfile(path, {label = 'agent', harness = 'cli', cli
       if (identity?.source === 'tessera') identity = undefined;
     }
   }
-  await bindNativeSession(profile,client,identity,{role});
+  // A subagent runs inside its parent's tile and is never that tile's agent.
+  await bindNativeSession(profile,client,identity,{role:identity?.nested?'nested':role});
   return client;
 }
 export function notice(host) {

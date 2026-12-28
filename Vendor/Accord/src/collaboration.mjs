@@ -6,10 +6,10 @@ import { redact } from './session-awareness.mjs';
 import { MessengerStore } from '../vendor/messenger/store.js';
 import { createHmac,randomBytes } from 'node:crypto';
 import { hash, id, token, text, integer, requireThat, loopbackUrl, request } from './common.mjs';
-import { windowDuration } from './reservation-policy.mjs';
-import { orphanGraceDefaultMs, orphanClaims, orphaningReasons } from './lifecycle.mjs';
+import { warningLead, windowDuration, windowGraceMs } from './reservation-policy.mjs';
+import { orphanGraceDefaultMs, orphanClaims, orphaningReasons, transferHolds } from './lifecycle.mjs';
 
-const linkProof=(key,authority,nonce)=>createHmac('sha256',key).update(`accord-link-v1\0${authority}\0${nonce}`).digest('hex');
+export const linkProof=(key,authority,nonce)=>createHmac('sha256',key).update(`accord-link-v1\0${authority}\0${nonce}`).digest('hex');
 
 const pendingDelivery=`d.recipient_id=? AND (d.available_at IS NULL OR d.available_at<=?)
   AND (d.state='pending' OR (d.state IN ('offered','read') AND d.lease_expires_at<=?))`;
@@ -17,7 +17,14 @@ export class Collaboration {
   constructor(store, file) {
     this.store=store; this.db=store.db;
     this.messages=new MessengerStore(join(dirname(file),'messages.sqlite'),{leaseMs:1000});
-    this.sending=false;
+    this.sending=false;this.backoff=new Map();
+  }
+  // A failing destination is retried with growing gaps, never on every tick. Only
+  // this process remembers them, so a restart tries everything once.
+  due(key){return (this.backoff.get(key)?.at??0)<=this.store.now();}
+  retryLater(key,waitMs){
+    const failures=(this.backoff.get(key)?.failures??0)+1;
+    this.backoff.set(key,{failures,at:this.store.now()+(waitMs??Math.min(30000,1000*2**(failures-1)))});
   }
   close(){this.messages.close();}
   address(actor){return `${this.store.authority}/${actor.id}`;}
@@ -41,7 +48,8 @@ export class Collaboration {
     requireThat(typeof query==='string'&&query.length<=200,'INVALID_INPUT','Search must be <=200 characters',400);
     const found=[];
     const needle=query.toLowerCase();
-    const sql=`SELECT p.*,s.harness,s.client,s.expires_at,s.closed_at,v.source,v.external_id,v.private,v.state observed_state,v.progress_at,b.actor binding_actor FROM participants p
+    const sql=`SELECT p.*,s.harness,s.client,s.expires_at,s.closed_at,v.source,v.external_id,v.private,v.state observed_state,v.progress_at,b.actor binding_actor,
+      (SELECT max(n.progress_at) FROM session_bindings o JOIN session_views n ON n.source=o.source AND n.external_id=o.external_id WHERE o.actor=p.actor AND n.private=0) native_progress FROM participants p
       LEFT JOIN sessions s ON s.id=p.actor LEFT JOIN session_views v ON v.id=p.actor
       LEFT JOIN session_bindings b ON b.source=v.source AND b.external_id=v.external_id AND v.private=0
       WHERE NOT EXISTS (SELECT 1 FROM remote_routes r WHERE r.actor=p.actor)
@@ -60,7 +68,7 @@ export class Collaboration {
       const observed=p.source && p.source!=='agent';
       const binding=observed&&!p.private&&p.binding_actor?{actor:p.binding_actor}:null;
       const value={kind:observed?'observation':p.harness?'participant':'service',source:p.source??'agent',state:p.observed_state??'unknown',
-        ...(observed?{externalId:p.private?null:p.external_id}:{}),...(binding?{participantAddress:this.store.authority+'/'+binding.actor}:{}),address:`${this.store.authority}/${p.actor}`,label:p.label,capabilities:JSON.parse(p.capabilities),activity:p.activity,location:p.location,harness:p.harness??'service',lastSeen,
+        ...(observed?{externalId:p.private?null:p.external_id}:{}),...(binding?{participantAddress:this.store.authority+'/'+binding.actor}:{}),address:`${this.store.authority}/${p.actor}`,label:p.label,capabilities:JSON.parse(p.capabilities),activity:p.activity,location:p.location,harness:p.harness??'service',lastSeen,progressAt:Math.max(p.progress_at??0,p.native_progress??0)||undefined,
         ...(observed?{}:{agent:this.agentRecord?.(p.actor)}),
         presence:ended?'offline':native&&p.observed_state==='unknown'||this.store.now()-lastSeen>120000?'unknown':'recent'};
       if(JSON.stringify(value).toLowerCase().includes(needle))found.push(value);
@@ -227,6 +235,20 @@ export class Collaboration {
     try{this.onDeliver?.(deliveredTo);}catch{/* A delivered message stays delivered if its hint fails. */}
     return {id:envelope.id,state:'delivered'};
   }
+  // The proxy that now speaks for a reconnected conversation, following later
+  // reconnects already heard of. None once that chain ended.
+  heir(peer, {session, successor, label}) {
+    const find = this.db.prepare('SELECT * FROM remote_routes WHERE authority=? AND session_id=?');
+    if (typeof successor !== 'string' || !find.get(peer.authority, session)) return null;
+    for (let hops = 0; hops < 10; hops++) {
+      const route = find.get(peer.authority, successor);
+      if (!route) return this.remoteActor(peer, successor, label === undefined ? undefined : {label}).id;
+      if (route.retired_at === null) return route.session_id === session ? null : route.actor;
+      if (!route.successor) return null;
+      successor = route.successor.split('/')[1];
+    }
+    return null;
+  }
   // A linked host reports that one of its own sessions retired or revived; the
   // route maps it to the proxy actor that holds this host's resources. The link
   // speaks only for its own authority, and a replayed notice changes nothing.
@@ -235,6 +257,7 @@ export class Collaboration {
     text(payload.session, 'session', 128);
     requireThat(payload.event === 'retired' || payload.event === 'revived', 'INVALID_INPUT', 'Invalid lifecycle event', 400);
     const stale = [];
+    const heir = payload.inherits === true ? this.heir(peer, payload) : null;
     const applied = this.store.mutate(() => {
       const route = this.db.prepare('SELECT * FROM remote_routes WHERE authority=? AND session_id=?').get(peer.authority, payload.session);
       if (!route) return false;
@@ -250,6 +273,7 @@ export class Collaboration {
         this.store.emit('session.revived', { session: route.actor });
         return true;
       }
+      const transferred = heir && route.retired_reason !== 'closed' ? transferHolds(this.db, (kind, data) => this.store.emit(kind, data), route.actor, heir) : 0;
       const reason = typeof payload.reason === 'string' ? payload.reason : '';
       requireThat(['closed', 'silent', ...orphaningReasons].includes(reason), 'INVALID_INPUT', 'Invalid lifecycle reason', 400);
       const successor = typeof payload.successor === 'string' && payload.successor ? `${peer.authority}/${payload.successor}` : null;
@@ -269,7 +293,7 @@ export class Collaboration {
       // Positive end evidence upgrades an earlier silent retirement, as it
       // does locally; anything else on a retired route is a replayed notice.
       const cond = orphaningReasons.has(reason) ? "(retired_at IS NULL OR retired_reason='silent')" : "retired_at IS NULL";
-      if (!this.db.prepare(`UPDATE remote_routes SET retired_at=COALESCE(retired_at,?),retired_reason=?,successor=COALESCE(?,successor) WHERE actor=? AND ${cond}`).run(now, reason, successor, route.actor).changes) return false;
+      if (!this.db.prepare(`UPDATE remote_routes SET retired_at=COALESCE(retired_at,?),retired_reason=?,successor=COALESCE(?,successor) WHERE actor=? AND ${cond}`).run(now, reason, successor, route.actor).changes) return transferred > 0;
       if (orphaningReasons.has(reason)) orphanClaims(this.db, (kind, data) => this.store.emit(kind, data), now, route.actor, reason);
       if (reason === 'silent')
         for (const claim of this.db.prepare("SELECT id,resource,generation,deadline FROM claims WHERE actor=? AND state IN ('preparing','running','releasing','revoking') ORDER BY created_at DESC LIMIT 1").all(route.actor)) {
@@ -288,7 +312,9 @@ export class Collaboration {
     if(this.sending){this.again=true;return;}this.sending=true;
     try{
       // Bounded batches, with independent destinations so one offline host cannot starve another.
-      const pending=this.db.prepare("SELECT * FROM message_outbox WHERE state='queued' ORDER BY last_attempt,created_at LIMIT 32").all();
+      const pending=[];
+      for(const row of this.db.prepare("SELECT * FROM message_outbox WHERE state='queued' ORDER BY last_attempt,created_at").iterate())
+        if(this.due(row.id)&&pending.push(row)===32)break;
       await Promise.all(pending.map(async row=>{
         const envelope=JSON.parse(row.envelope);
         try{
@@ -297,31 +323,40 @@ export class Collaboration {
           if(authority===this.store.authority)this.deliver(envelope);
           else await this.forward(authority,'deliver',envelope,{id:row.actor});
           this.store.mutate(()=>{this.db.prepare("UPDATE message_outbox SET state='delivered',error=NULL WHERE id=?").run(row.id);this.store.emit('message.delivered',{id:row.id});});
+          this.backoff.delete(row.id);
         }catch(e){
           // A retired recipient never revives for this envelope; mark it failed
           // permanently instead of retrying forever.
           const permanent=e.code==='RECIPIENT_RETIRED';
+          if(permanent)this.backoff.delete(row.id);else this.retryLater(row.id);
           this.store.mutate(()=>this.db.prepare(permanent?"UPDATE message_outbox SET state='failed',error=? WHERE id=?":"UPDATE message_outbox SET error=? WHERE id=?").run(e.code??'HOST_UNAVAILABLE',row.id));
         }
       }));
-      // Lifecycle notices ride the same cadence as mail: retried while queued,
-      // and dropped after a week so a permanently unreachable or old-version
-      // link never accumulates them.
-      for(const row of this.db.prepare("SELECT * FROM lifecycle_outbox WHERE state='queued' ORDER BY last_attempt,created_at LIMIT 32").all()){
-        if(row.created_at<this.store.now()-7*86400000){
-          this.store.mutate(()=>{this.db.prepare("UPDATE lifecycle_outbox SET state='dropped' WHERE id=?").run(row.id);this.store.emit('lifecycle.notice_dropped',{authority:row.authority,session:row.session_id,event:row.event});});
-          continue;
-        }
-        try{
-          this.store.mutate(()=>this.db.prepare('UPDATE lifecycle_outbox SET last_attempt=?,attempts=attempts+1 WHERE id=?').run(this.store.now(),row.id));
-          await this.forward(row.authority,'lifecycle',JSON.parse(row.payload),{id:'accord-lifecycle'});
-          this.store.mutate(()=>this.db.prepare("UPDATE lifecycle_outbox SET state='delivered' WHERE id=?").run(row.id));
-        }catch(e){
-          this.store.mutate(()=>this.db.prepare('UPDATE lifecycle_outbox SET attempts=attempts+1 WHERE id=?').run(row.id));
-        }
-      }
+      await this.flushLifecycle();
     }finally{this.sending=false;}
     if(this.again){this.again=false;return this.flush();}
+  }
+  // Lifecycle notices are dropped after a week, so an unreachable link never
+  // accumulates them. Each host gets its notices in order, so the first failure pauses
+  // that host: a reconnect must not overtake the one before it.
+  async flushLifecycle() {
+    const drop=row=>this.store.mutate(()=>{this.db.prepare("UPDATE lifecycle_outbox SET state='dropped' WHERE id=?").run(row.id);this.store.emit('lifecycle.notice_dropped',{authority:row.authority,session:row.session_id,event:row.event});});
+    for(const row of this.db.prepare("SELECT * FROM lifecycle_outbox WHERE state='queued' AND created_at<? LIMIT 32").all(this.store.now()-7*86400000))drop(row);
+    const hosts=this.db.prepare("SELECT DISTINCT authority FROM lifecycle_outbox WHERE state='queued'").all().map(r=>r.authority);
+    await Promise.all(hosts.filter(host=>this.due(`lifecycle:${host}`)).map(async host=>{
+      for(const row of this.db.prepare("SELECT * FROM lifecycle_outbox WHERE state='queued' AND authority=? ORDER BY id LIMIT 32").all(host)){
+        this.store.mutate(()=>this.db.prepare('UPDATE lifecycle_outbox SET last_attempt=?,attempts=attempts+1 WHERE id=?').run(this.store.now(),row.id));
+        try{await this.forward(host,'lifecycle',JSON.parse(row.payload),{id:'accord-lifecycle'});}
+        catch(e){
+          if(e.code==='INVALID_INPUT'){drop(row);continue;}
+          // An older host has no such operation. Asking hourly notices its upgrade.
+          const unsupported=e.code==='UNKNOWN_OPERATION'||e.message==='Operation cannot be forwarded';
+          this.retryLater(`lifecycle:${host}`,unsupported?3600000:undefined);return;
+        }
+        this.store.mutate(()=>this.db.prepare("UPDATE lifecycle_outbox SET state='delivered' WHERE id=?").run(row.id));
+        this.backoff.delete(`lifecycle:${host}`);
+      }
+    }));
   }
   inboxActors(actor){return [...new Set([actor.id,
     ...this.db.prepare('SELECT v.id FROM session_bindings b JOIN session_views v ON v.source=b.source AND v.external_id=b.external_id WHERE b.actor=? AND v.private=0').all(actor.id).map(r=>r.id),
@@ -409,9 +444,33 @@ export class Collaboration {
     }
     requireThat(row,'NOT_OWNER','Delivery does not belong to this session',403);
     if(row.state==='acknowledged')return {read:true};
-    const delivery=this.messages.claimInbox(principal,{deliveryId:body.deliveryId})[0];
-    requireThat(delivery,'RETRY','Read confirmation is recovering; retry shortly');
-    this.messages.acknowledge(principal,delivery.id,{leaseToken:delivery.leaseToken});return {read:true};
+    requireThat(this.acknowledge(principal,body.deliveryId),'RETRY','Read confirmation is recovering; retry shortly');return {read:true};
+  }
+  acknowledge(principal,deliveryId) {
+    const delivery=this.messages.claimInbox(principal,{deliveryId})[0];
+    if(delivery)this.messages.acknowledge(principal,delivery.id,{leaseToken:delivery.leaseToken});
+    return !!delivery;
+  }
+  // Settle unread mail this actor sent to local recipients and no longer needs
+  // answered. A delivery being read right now is left for a later pass.
+  withdraw(actor,obsolete) {
+    return this.messages.db.prepare(`SELECT d.id,d.recipient_id,m.body,m.created_at FROM messages m JOIN deliveries d ON d.message_id=m.id
+      WHERE m.author_id=? AND d.state NOT IN ('acknowledged','dead')`).all(this.principal(this.address(actor)).id)
+      .filter(m=>obsolete({text:m.body,at:Date.parse(m.created_at)})&&this.acknowledge({id:m.recipient_id},m.id)).length;
+  }
+  // A session that ended with mail unread will not answer it. Its senders hear so once,
+  // after time for a restart; a live successor reads the same mailbox instead.
+  reportUnread(sender) {
+    const now=this.store.now();
+    for(const s of this.db.prepare('SELECT id,label FROM sessions WHERE coalesce(retired_at,closed_at) BETWEEN ? AND ?').all(now-86400000,now-900000)){
+      if(this.liveSuccessor(s.id)||this.db.prepare(`SELECT 1 FROM session_mailbox_aliases a JOIN session_bindings b USING(source,external_id) JOIN sessions n ON n.id=b.actor
+        WHERE a.actor=? AND n.closed_at IS NULL AND n.retired_at IS NULL`).get(s.id))continue;
+      const counts=new Map();
+      for(const m of this.newest(s))if(m.kind==='message'&&![this.address(s),this.address(sender)].includes(m.from))counts.set(m.from,(counts.get(m.from)??0)+1);
+      for(const [to,n] of counts)try{
+        this.send(sender,{key:`unread:${s.id}:${hash(to).slice(0,16)}`,to,kind:'message',text:`Accord reports ${JSON.stringify(s.label)} ended without reading ${n} message${n>1?'s':''} from you. Expect no answer; accord_find shows who may continue that work.`});
+      }catch{/* A sender that also ended needs no notice. */}
+    }
   }
   sent(actor,id) {
     const row=this.db.prepare('SELECT id,state,error FROM message_outbox WHERE id=? AND actor=?').get(id,actor.id);
@@ -424,7 +483,7 @@ export class Collaboration {
       integer(body.leaseMs??300000,'leaseMs',500,300000);integer(body.waitMs??3600000,'waitMs',1000,86400000);
       // A waiter holds a place in the pool; schedule() seats it on a free slot.
       const slot=this.slots(body.resource)[0],resource=slot??body.resource;
-      requireThat(this.db.prepare('SELECT id FROM resources WHERE id=?').get(resource),'RESOURCE_UNKNOWN','Unknown resource',404);
+      requireThat(this.db.prepare('SELECT id FROM resources WHERE id=?').get(resource),'RESOURCE_UNKNOWN','Unknown resource on this host; use its full id (host/name) from accord_resources or accord_find',404);
       for (const candidate of slot ? this.slots(body.resource) : [resource]) {
         const limit = this.store.ownershipLimit(candidate);
         requireThat(duration === null || limit === null || duration <= limit, 'ATTEMPT_LIMIT', 'Reservation window exceeds the resource ownership limit');
@@ -439,13 +498,52 @@ export class Collaboration {
   }
   reservation(actor,reservationId) {
     const row=this.db.prepare('SELECT r.*,t.resource,t.state task_state FROM reservations r JOIN tasks t ON t.id=r.task_id WHERE r.id=?').get(reservationId);
-    requireThat(row,'NOT_FOUND','Unknown reservation',404);requireThat(row.actor===actor.id,'NOT_OWNER','Reservation belongs to another session',403);
+    requireThat(row,'NOT_FOUND','Unknown reservation on this host; pass host, the first part of its resource id',404);requireThat(row.actor===actor.id,'NOT_OWNER','Reservation belongs to another session',403);
     const claim=this.db.prepare('SELECT * FROM claims WHERE task_id=? ORDER BY created_at DESC LIMIT 1').get(row.task_id);
     const grace=this.db.prepare('SELECT orphan_grace_ms FROM resource_bindings WHERE id=?').get(row.resource)?.orphan_grace_ms??orphanGraceDefaultMs;
     return {id:row.id,resource:row.pool&&!claim?row.pool:row.resource,state:claim?.state==='closed'?claim.outcome:claim?.state??row.task_state,
+      ...(claim?.state==='running'&&claim.deadline<=this.store.now()?{graceUntil:this.store.heldUntil(claim)}:{}),
       ...(row.orphaned_at!==null?{orphaned:{since:row.orphaned_at,reason:row.orphan_reason,releaseAt:row.orphaned_at+grace}}:{}),
       mode:row.duration_ms===null?'heartbeat':'window',renewalRequired:row.duration_ms===null,durationMs:row.duration_ms,
-      authority:this.store.authority,generation:claim?.generation??null,workloadUnitPrefix:claim?'accord-'+hash(this.store.authority+'/'+claim.id+'/'+claim.generation).slice(0,20)+'-':null,claimId:claim?.id??null,deadline:claim?.deadline??null,queuedUntil:row.queued_until,error:claim?.error??null};
+      authority:this.store.authority,generation:claim?.generation??null,workloadUnitPrefix:claim?'accord-'+hash(this.store.authority+'/'+claim.id+'/'+claim.generation).slice(0,20)+'-':null,claimId:claim?.id??null,deadline:claim?.deadline??null,queuedUntil:row.queued_until,error:claim?.error??null,
+      ...(row.task_state==='queued'&&!row.pool?this.freeing(row.resource):{})};
+  }
+  freeing(resource) {
+    const claim=this.db.prepare("SELECT * FROM claims WHERE resource=? AND state!='closed'").get(resource);
+    if(!claim)return {};const likelyFreeAt=this.store.likelyFreeAt(claim);
+    return {freeBy:claim.deadline,...(likelyFreeAt?{likelyFreeAt}:{})};
+  }
+  advice(resource,durationMs) {
+    const usual=this.store.typicalHold(resource);if(usual===null||durationMs<3*usual)return;
+    const minutes=ms=>Math.max(1,Math.round(ms/60000));
+    return `Holds here usually last about ${minutes(usual)} min; this one is ${minutes(durationMs)} min. Release it as soon as you finish.`;
+  }
+  // Which linked host owns a reservation, learned from that host's own answers.
+  // Those answers are only hints, so an implausible one is ignored.
+  track(authority,actor,operation,args,result) {
+    const time=(value,max)=>value===undefined||value===null||Number.isSafeInteger(value)&&value>=0&&value<=max,year=31536000000;
+    if(!time(result?.deadline,this.store.now()+year)||!time(result?.durationMs,year))return;
+    if(operation==='renew'){this.store.mutate(()=>this.db.prepare('UPDATE remote_reservations SET deadline=?,duration_ms=?,updated_at=? WHERE id=? AND authority=?').run(result.deadline??null,args.durationMs??null,this.store.now(),args.id,authority));return;}
+    if(operation!=='reserve'&&result?.id!==args.id)return;
+    if(!['reserve','reservation','release'].includes(operation)||typeof result?.id!=='string'||typeof result.state!=='string')return;
+    this.store.mutate(()=>this.db.prepare(`INSERT INTO remote_reservations VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET actor=excluded.actor,state=excluded.state,deadline=excluded.deadline,duration_ms=excluded.duration_ms,updated_at=excluded.updated_at
+      WHERE authority=excluded.authority`).run(result.id,actor.id,authority,`${authority}/${result.resource}`,result.state,result.deadline??null,result.durationMs??null,this.store.now()));
+  }
+  hostOf(reservationId) {
+    if(this.db.prepare('SELECT 1 FROM reservations WHERE id=? UNION SELECT 1 FROM manager_requests WHERE id=?').get(reservationId,reservationId))return this.store.authority;
+    return this.db.prepare('SELECT authority FROM remote_reservations WHERE id=?').get(reservationId)?.authority;
+  }
+  // This session's unfinished reservations, on this host and as last heard on others.
+  holds(actor) {
+    const local=this.db.prepare(`SELECT r.id,t.resource,t.state,r.duration_ms,c.deadline FROM reservations r JOIN tasks t ON t.id=r.task_id LEFT JOIN claims c ON c.task_id=t.id AND c.state!='closed'
+      WHERE r.actor=? AND t.state IN ('queued','preparing','running')`).all(actor.id).map(r=>({...r,resource:`${this.store.authority}/${r.resource}`}));
+    const linked=this.db.prepare("SELECT id,resource,state,duration_ms,deadline FROM remote_reservations WHERE actor=? AND state IN ('queued','preparing','running') AND coalesce(deadline+?,updated_at+86400000)>?").all(actor.id,windowGraceMs,this.store.now());
+    return [...local,...linked];
+  }
+  // Carried on every reply, so a busy holder hears of it before its mail.
+  holdsEnding(actor) {
+    const rows=this.holds(actor).filter(h=>h.state==='running'&&h.duration_ms!==null&&this.store.now()>=h.deadline-warningLead(h.duration_ms));
+    return rows.length?rows.slice(0,4).map(h=>({id:h.id,resource:h.resource,endsAt:new Date(h.deadline).toISOString()})):undefined;
   }
   release(actor,reservationId,body) {
     return this.store.command(actor,body,`release:${reservationId}`,()=>{

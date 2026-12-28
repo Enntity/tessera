@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Bundle the published Accord 0.12.0 package: reservations survive a reconnect, a reply to a
+  check-in closes it, Antigravity is a supported agent, and a hung GPU driver no longer holds up a
+  machine's other readings. Migration 25: an older Accord can't open the database afterwards.
 - A machine whose GPU has its own memory shows how full that memory is (VRAM) instead of host RAM,
   with both in its details. Machines that share one memory between CPU and GPU still show MEM.
 - Fixed: opening an Antigravity card did nothing with Antigravity 2.43, which serves its interface

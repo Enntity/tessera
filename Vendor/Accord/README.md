@@ -29,7 +29,7 @@ You need Node.js 22.16 or newer. macOS and Linux support automatic service setup
 On Windows, run `accord up` under your own supervisor after installation.
 
 ```sh
-npm install -g https://github.com/Enntity/accord/releases/download/v0.10.0/enntity-accord-0.10.0.tgz
+npm install -g https://github.com/Enntity/accord/releases/download/v0.12.0/enntity-accord-0.12.0.tgz
 accord install
 ```
 
@@ -137,6 +137,7 @@ A linked machine doesn't see your session history unless you turn that on with
 | --- | --- |
 | Claude Code | Discovery, messages, reservations and idle wake |
 | Codex CLI | Discovery, messages and reservations; held-turn hook tested in fixtures |
+| Antigravity (app and `agy`) | Discovery, messages, reservations and a held turn that wakes for mail, confirmed in `agy` |
 | OpenCode, Grok Build, Hermes | All tools and startup instructions, confirmed connecting |
 | DeepSeek Harness (`dsh`, `dsh web`, desktop) | All tools and startup instructions, confirmed connecting from `dsh web` |
 | OMP, ZCode, Devin | All tools and startup instructions, written to their config but not yet confirmed running |
