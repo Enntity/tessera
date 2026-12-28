@@ -79,7 +79,7 @@ func rpc(_ body: [String: Any], timeout: TimeInterval = 75) throws -> (status: I
 func withCaller(_ params: [String: Any]) -> [String: Any] {
     var params = params
     var meta = params["_meta"] as? [String: Any] ?? [:]
-    meta["tessera/caller"] = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(caller))) ?? [:]
+    meta["tessera/caller"] = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(caller.calling(meta)))) ?? [:]
     params["_meta"] = meta
     return params
 }

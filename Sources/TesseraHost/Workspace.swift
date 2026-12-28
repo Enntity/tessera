@@ -1755,7 +1755,7 @@ public final class Workspace {
     /// Canonical native identities, including Claude desktop's distinct CLI session ID.
     public var nativeSessionAliases: Set<String> {
         var ids=Set(order.filter { !$0.hasPrefix("accord:") })
-        for t in terminals.values where [.codex,.claude].contains(t.info.flavor) { if let id=t.sessionId { ids.insert((t.info.flavor == .codex ? "codex:" : "claude:")+id) } }
+        for t in terminals.values where [.codex,.claude,.antigravity].contains(t.info.flavor) { if let id=t.sessionId { ids.insert(t.info.flavor.rawValue+":"+id) } }
         for a in agents.sessions.values.map(\.session) where a.flavor != .accord {
             if let command=a.resumeCommand {
                 let words=command.split(separator:" ").map(String.init)

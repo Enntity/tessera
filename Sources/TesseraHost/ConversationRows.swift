@@ -25,33 +25,36 @@ public enum ConversationRows {
 
     /// The link to `path` among the app's own pages, and whether any conversation is listed there
     /// yet (the list is built a moment after the app is asked for it). A page the app is browsing
-    /// is never walked, and no link in one is ever pressed: it could hold any link at all.
+    /// from the web is never walked, and only a link within its page's own server is ever pressed.
     static func find<N: RowNode>(_ path: String, in roots: [N], budget: Int = 20_000) -> (row: N?, listed: Bool) {
         let rows = String(path[...(path.lastIndex(of: "/") ?? path.startIndex)])
         var left = budget, listed = false
-        func walk(_ node: N, _ depth: Int) -> N? {
+        func walk(_ node: N, _ depth: Int, page: URL?) -> N? {
             guard left > 0, depth < 120 else { return nil }
             left -= 1
+            var page = page
             let role = node.role
-            if role == "AXWebArea" || role == "AXLink" {
-                // Before the page loads its area has no address yet: its children are still its own.
-                let url = node.url
-                if let url, !isOwnPage(url) { return nil }
-                if role == "AXLink", let url {
-                    if url.path == path { return node }
-                    if url.path.hasPrefix(rows) { listed = true }
-                }
+            if role == "AXWebArea" {
+                // Before a page loads its area has no address yet, and none of its links count.
+                page = node.url
+                if let page, !isLocal(page) { return nil }
+            } else if role == "AXLink", let url = node.url {
+                guard let page, sameServer(url, page) else { return nil }
+                if url.path == path { return node }
+                if url.path.hasPrefix(rows) { listed = true }
             }
-            for child in node.rowChildren { if let hit = walk(child, depth + 1) { return hit } }
+            for child in node.rowChildren { if let hit = walk(child, depth + 1, page: page) { return hit } }
             return nil
         }
-        for root in roots { if let hit = walk(root, 0) { return (hit, true) } }
+        for root in roots { if let hit = walk(root, 0, page: nil) { return (hit, true) } }
         return (nil, listed)
     }
 
-    /// Antigravity serves its own interface at `https://127.0.0.1:<port>`. Anything else in its
-    /// windows is a page it is browsing, a preview of a local server included.
-    static func isOwnPage(_ url: URL) -> Bool { url.scheme == "https" && url.host == "127.0.0.1" }
+    /// Antigravity serves its own interface at `127.0.0.1:<port>`: over https once, plain http
+    /// since 2.43. A preview of a local server can share that address, but not a conversation's id.
+    static func isLocal(_ url: URL) -> Bool { ["http", "https"].contains(url.scheme) && url.host == "127.0.0.1" }
+
+    static func sameServer(_ a: URL, _ b: URL) -> Bool { a.scheme == b.scheme && a.host == b.host && a.port == b.port }
 
     // MARK: Pressing it
 

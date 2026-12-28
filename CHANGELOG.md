@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed: opening an Antigravity card did nothing with Antigravity 2.43, which serves its interface
+  over plain http instead of https.
+- An agent in Antigravity's app is recognized as its own card when it uses Tessera's tools, and an
+  `agy` terminal that joins Accord no longer gets a second card.
 - Opening an Antigravity card selects that conversation in Antigravity. The app has no link to a
   conversation, so Tessera presses the conversation's row in Antigravity's own sidebar through
   Accessibility (the same access window placement uses; Settings ▸ General ▸ Agent apps). The

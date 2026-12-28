@@ -309,13 +309,18 @@ final class AgentAPITests: XCTestCase {
             {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
             {"jsonrpc":"2.0","method":"notifications/initialized"}
             {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami","arguments":{}}}
+            {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"whoami","arguments":{},"_meta":{"antigravity.google/conversation_id":"c1"}}}
 
             """)
         let lines = mcp.1.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-        XCTAssertEqual(Set(lines.compactMap { $0["id"] as? Int }), [1, 2])
-        let whoami = lines.first { $0["id"] as? Int == 2 }
-        let text = (((whoami?["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
-        XCTAssertTrue(text.contains("You are \"test-agent\""), text)
+        XCTAssertEqual(Set(lines.compactMap { $0["id"] as? Int }), [1, 2, 4])
+        func text(_ id: Int) -> String {
+            let reply = lines.first { $0["id"] as? Int == id }
+            return (((reply?["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        }
+        XCTAssertTrue(text(2).contains("You are \"test-agent\""), text(2))
+        // Antigravity's one server process speaks for every conversation: each call says which.
+        XCTAssertTrue(text(4).contains("tile antigravity:c1 isn't on the board"), text(4))
 
         workspace.agentServer.stop()
         let (gone, _) = await run(["board"])
@@ -329,6 +334,15 @@ final class AgentAPITests: XCTestCase {
 }
 
 final class AgentRequestValidationTests: XCTestCase {
+    func testACallFromAnAppsSharedServerNamesItsConversation() {
+        let shared = AgentCaller(cwd: "/"), id = "antigravity.google/conversation_id", root = "antigravity.google/root_conversation_id"
+        XCTAssertEqual(shared.calling([id: "c1"]).tile, "antigravity:c1")
+        XCTAssertEqual(shared.calling([id: "sub", root: "c1"]).tile, "antigravity:c1", "a subagent speaks from its parent's tile")
+        XCTAssertEqual(AgentCaller(tile: "t1").calling([id: "c1"]).tile, "t1", "a Tessera terminal already knows its tile")
+        XCTAssertNil(shared.calling([:]).tile)
+        XCTAssertNil(shared.calling([id: 7]).tile)
+    }
+
     func testMalformedLengthsNeverFormUnsafeRanges() {
         for length in ["-1", "-9223372036854775808", "999999999999999999999999", "abc", "1048577"] {
             let request = "POST /rpc HTTP/1.1\r\nContent-Length: \(length)\r\n\r\n{}"

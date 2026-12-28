@@ -114,6 +114,13 @@ final class WorkspaceRenameTests: XCTestCase {
         return t.id
     }
 
+    /// Accord names an agent by its own conversation; that must not make a second card for its tile.
+    func testATerminalsNativeConversationIsKnownForEveryAgentAccordBinds() throws {
+        let (workspace, _) = try board()
+        for (command, id) in [("claude", "s-1"), ("codex", "s-2"), ("agy", "s-3")] { _ = adopt(workspace, command: command, sessionId: id) }
+        XCTAssertTrue(workspace.nativeSessionAliases.isSuperset(of: ["claude:s-1", "codex:s-2", "antigravity:s-3"]))
+    }
+
     /// Tessera-owned titles apply at once; an empty name goes back to the origin's own.
     func testTesseraOwnedRenameIsImmediate() throws {
         let (workspace, dir) = try board()
