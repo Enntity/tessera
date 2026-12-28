@@ -74,4 +74,14 @@ public struct AgentCaller: Codable, Equatable, Sendable {
                     cwd: FileManager.default.currentDirectoryPath,
                     name: name ?? environment["TESSERA_AS"].flatMap { $0.isEmpty ? nil : $0 })
     }
+
+    /// Who one call is from. Antigravity's app runs a single server process for all its
+    /// conversations and names the conversation in each call's `_meta`; its tile has that id.
+    public func calling(_ meta: [String: Any]) -> AgentCaller {
+        guard tile == nil, let id = (meta["antigravity.google/root_conversation_id"]
+            ?? meta["antigravity.google/conversation_id"]) as? String else { return self }
+        var caller = self
+        caller.tile = "antigravity:" + id
+        return caller
+    }
 }

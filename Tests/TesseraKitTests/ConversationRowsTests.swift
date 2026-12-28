@@ -37,6 +37,14 @@ final class ConversationRowsTests: XCTestCase {
         XCTAssertTrue(found.listed)
     }
 
+    /// Antigravity has served its interface over https and, from 2.43, over plain http.
+    func testTheAppsOwnPageMayBePlainHTTP() {
+        let wanted = Node("AXLink", "http://127.0.0.1:63850/c/wanted")
+        let stray = Node("AXLink", "http://127.0.0.1:3000/c/wanted")
+        let tree = window(Node("AXWebArea", "http://127.0.0.1:63850/c/other?project=p", [stray, wanted]))
+        XCTAssertTrue(ConversationRows.find("/c/wanted", in: [tree]).row === wanted)
+    }
+
     /// A page the app is browsing can hold any link at all: only the app's own page counts, and a
     /// browsed page is never walked.
     func testAPageTheAppIsBrowsingIsNotSearched() {
