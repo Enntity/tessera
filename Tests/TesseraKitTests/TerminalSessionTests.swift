@@ -370,7 +370,26 @@ final class AccordTelemetryViewTests: XCTestCase {
         let sample: [String:Any] = ["stale":false,"host":["cpu":["utilization":50.0,"logicalCpus":20],"gpu":["utilization":3.0,"temperatureC":53.0],"memory":["pressureUtilization":60.0,"totalBytes":137438953472.0]]]
         let v = MachineMonitor.project(sample, id:"spark", name:"Spark", local:false)
         XCTAssertEqual(v.cpu,0.5); XCTAssertEqual(v.gpu,0.03)
-        XCTAssertEqual(v.memoryTotalGB,128); XCTAssertEqual(v.temperature,53)
+        XCTAssertEqual(v.memoryTotalGB,128); XCTAssertNil(v.gpuMemory); XCTAssertEqual(v.primaryMemory?.name,"MEM"); XCTAssertNil(v.gpuName, "no device named itself"); XCTAssertEqual(v.temperature,53)
+        // Dedicated memory reads as VRAM beside host RAM; memory a GPU shares with the host stays one figure.
+        let splitVram: [String:Any] = ["stale":false,"host":["cpu":["utilization":4.0,"logicalCpus":20],"gpu":["utilization":0.0,"memoryUsedMb":77562.0,"memoryTotalMb":98304.0,"temperatureC":39.2],"memory":["pressureUtilization":14.5,"totalBytes":15939801088.0]]]
+        let lap = MachineMonitor.project(splitVram, id:"split", name:"Discrete", local:false)
+        XCTAssertEqual(lap.gpuMemoryTotalGB, 96)
+        XCTAssertEqual(lap.gpuMemory ?? -1, 77562.0 / 98304.0, accuracy: 1e-6)
+        XCTAssertEqual(lap.primaryMemory?.name, "VRAM")
+        XCTAssertEqual(lap.primaryMemory?.value ?? -1, 77562.0 / 98304.0, accuracy: 1e-6)
+        XCTAssertTrue(lap.details.contains("VRAM 79% · 75.7 of 96 GB"))
+        XCTAssertTrue(lap.details.contains("Host RAM 14% · 2.2 of 15 GB"))
+        let amdApu: [String:Any] = ["stale":false,"host":["cpu":["utilization":1.3,"logicalCpus":16],"gpu":["utilization":0.0,"memoryUsedMb":3054.9,"memoryTotalMb":3072.0,"temperatureC":43.0,"devices":[["id":"amd:card1","name":"AMD 0x1681","vendor":"amd","memoryModel":"driver-reported-vram-and-gtt","memoryUsedMb":3054.9,"memoryTotalMb":3072.0,"sharedMemoryUsedMb":4575.0,"sharedMemoryTotalMb":14421.4]]],"memory":["pressureUtilization":58.3,"totalBytes":30243856384.0]]]
+        let home = MachineMonitor.project(amdApu, id:"apu", name:"APU", local:false)
+        XCTAssertEqual(home.primaryLoad?.name, "GPU")
+        XCTAssertEqual(home.primaryLoad?.value, 0.0)
+        XCTAssertNil(home.gpuMemory)
+        XCTAssertNil(home.gpuMemoryTotalGB)
+        XCTAssertEqual(home.primaryMemory?.name, "MEM")
+        XCTAssertEqual(home.primaryMemory?.value ?? -1, 0.583, accuracy: 1e-6)
+        XCTAssertFalse(home.details.contains("VRAM"))
+        XCTAssertTrue(home.details.contains("Memory 58%"))
         let stale = MachineMonitor.project(["stale":true,"host":sample["host"]!], id:"spark", name:"Spark", local:false)
         XCTAssertEqual(stale.status,.unreachable); XCTAssertNil(stale.gpu)
         let missing = MachineMonitor.project(["stale":false,"host":[:]], id:"mac", name:"Mac", local:true)

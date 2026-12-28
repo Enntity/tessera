@@ -153,9 +153,19 @@ public final class MachineMonitor {
         v.cpu = fraction(cpu["utilization"]); v.gpu = fraction(gpu["utilization"])
         v.memory = fraction(memory["pressureUtilization"])
         v.memoryTotalGB = number(memory["totalBytes"]).map { $0 / 1073741824 }
+        let gpuDevices = gpu["devices"] as? [[String:Any]] ?? []
+        let sharedGpuMemory = !gpuDevices.isEmpty && gpuDevices.allSatisfy { device in
+            guard let model = device["memoryModel"] as? String else { return false }
+            return model == "unified" || model == "driver-reported-vram-and-gtt"
+        }
+        if !sharedGpuMemory, let gpuUsed = number(gpu["memoryUsedMb"]), let gpuTotal = number(gpu["memoryTotalMb"]), gpuTotal > 0 {
+            v.gpuMemory = min(1, max(0, gpuUsed / gpuTotal))
+            v.gpuMemoryTotalGB = gpuTotal / 1024
+        }
         v.temperature = number(gpu["temperatureC"]) ?? number(thermal["hottestC"])
         v.hottestSensor = number(thermal["hottestC"])
-        v.gpuName = (gpu["devices"] as? [[String:Any]])?.compactMap { $0["name"] as? String }.joined(separator:", ")
+        let gpuNames = gpuDevices.compactMap { $0["name"] as? String }
+        v.gpuName = gpuNames.isEmpty ? nil : gpuNames.joined(separator:", ")
         v.gpuPowerW = number(gpu["powerDrawW"])
         v.load = (cpu["loadAverage"] as? [Double])?.first
         v.cores = cpu["logicalCpus"] as? Int

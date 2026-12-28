@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A machine whose GPU has its own memory shows how full that memory is (VRAM) instead of host RAM,
+  with both in its details. Machines that share one memory between CPU and GPU still show MEM.
 - Fixed: opening an Antigravity card did nothing with Antigravity 2.43, which serves its interface
   over plain http instead of https.
 - An agent in Antigravity's app is recognized as its own card when it uses Tessera's tools, and an

@@ -60,6 +60,9 @@ public struct MachineVitals: Codable, Identifiable, Hashable, Sendable {
     public var gpu: Double?
     public var memory: Double?
     public var memoryTotalGB: Double?
+    /// Dedicated/split GPU VRAM fraction (0...1) and capacity in GiB when reported separately from host RAM.
+    public var gpuMemory: Double?
+    public var gpuMemoryTotalGB: Double?
     public var temperature: Double?
     /// Hottest board sensor, when it differs from `temperature` (shown in details).
     public var hottestSensor: Double?
@@ -84,11 +87,19 @@ public struct MachineVitals: Codable, Identifiable, Hashable, Sendable {
         return cpu.map { ("CPU", $0) }
     }
 
+    /// How full the machine's model-bearing memory is at a glance: GPU VRAM when reported
+    /// separately (e.g. discrete GPUs or RTX Spark on WSL2), else unified/host memory.
+    public var primaryMemory: (name: String, value: Double)? {
+        if let gpuMemory { return ("VRAM", gpuMemory) }
+        return memory.map { ("MEM", $0) }
+    }
+
     public mutating func quantize() {
         func percent(_ v: Double?) -> Double? { v.map { ($0 * 100).rounded() / 100 } }
         cpu = percent(cpu)
         gpu = percent(gpu)
         memory = percent(memory)
+        gpuMemory = percent(gpuMemory)
         temperature = temperature?.rounded()
         hottestSensor = hottestSensor?.rounded()
         gpuPowerW = gpuPowerW?.rounded()

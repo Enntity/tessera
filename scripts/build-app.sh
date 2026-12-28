@@ -10,9 +10,13 @@ app="${TESSERA_APP_PATH:-$root/.build/app/Tessera.app}"
 contents="$app/Contents"
 scratch="${TESSERA_SCRATCH_PATH:-$root/.build}"
 
-swift build --package-path "$root" --scratch-path "$scratch" -c "$configuration" --product Tessera >&2
-swift build --package-path "$root" --scratch-path "$scratch" -c "$configuration" --product tessera-cli >&2
-bin_dir=$(swift build --package-path "$root" --scratch-path "$scratch" -c "$configuration" --show-bin-path)
+build_sys=()
+if [[ -n "${TESSERA_BUILD_SYSTEM:-}" ]]; then
+  build_sys=(--build-system "$TESSERA_BUILD_SYSTEM")
+fi
+swift build --package-path "$root" --scratch-path "$scratch" -c "$configuration" ${build_sys[@]+"${build_sys[@]}"} --product Tessera >&2
+swift build --package-path "$root" --scratch-path "$scratch" -c "$configuration" ${build_sys[@]+"${build_sys[@]}"} --product tessera-cli >&2
+bin_dir=$(swift build --package-path "$root" --scratch-path "$scratch" -c "$configuration" ${build_sys[@]+"${build_sys[@]}"} --show-bin-path)
 
 /bin/rm -rf "$app"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Helpers"
