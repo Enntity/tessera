@@ -82,7 +82,7 @@ public struct MachineLoads: View {
     public var body: some View {
         Canvas { ctx, size in
             let rows: [(String, Double?, Bool)] = [(vitals.primaryLoad?.name ?? "CPU", vitals.primaryLoad?.value, false),
-                                                   ("MEM", vitals.memory, true)]
+                                                   (vitals.primaryMemory?.name ?? "MEM", vitals.primaryMemory?.value, true)]
             let rowHeight = size.height / 2
             for (i, (name, value, warns)) in rows.enumerated() {
                 let mid = rowHeight * (CGFloat(i) + 0.5)
@@ -128,7 +128,7 @@ public extension MachineVitals {
     /// so a sample that moves only a bar leaves this equal.
     var face: MachineVitals {
         var face = self
-        (face.cpu, face.gpu, face.memory, face.load, face.hottestSensor, face.cores, face.message) = (nil, nil, nil, nil, nil, nil, nil)
+        (face.cpu, face.gpu, face.memory, face.gpuMemory, face.load, face.hottestSensor, face.cores, face.message) = (nil, nil, nil, nil, nil, nil, nil, nil)
         return face
     }
 
@@ -145,8 +145,12 @@ public extension MachineVitals {
         if let gpuName { gpuLine += " · \(gpuName)" }
         if let gpuPowerW { gpuLine += String(format: " · %.0f W GPU power", gpuPowerW) }
         lines.append(gpuLine)
+        if let gpuMemory, let total = gpuMemoryTotalGB {
+            lines.append(String(format: "VRAM %@ · %.1f of %.0f GB", pct(gpuMemory), gpuMemory * total, total))
+        }
         if let memory, let total = memoryTotalGB {
-            lines.append(String(format: "Memory %@ · %.1f of %.0f GB", pct(memory), memory * total, total))
+            let label = gpuMemory != nil ? "Host RAM" : "Memory"
+            lines.append(String(format: "%@ %@ · %.1f of %.0f GB", label, pct(memory), memory * total, total))
         }
         if let temperature {
             var line = String(format: "%@ %.0f °C", gpuName == nil || isLocal ? "Temperature" : "GPU", temperature)

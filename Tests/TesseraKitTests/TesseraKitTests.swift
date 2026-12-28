@@ -970,6 +970,15 @@ final class RemoteVitalsTests: XCTestCase {
         v.gpu = 0.1
         XCTAssertEqual(v.primaryLoad?.name, "GPU")
         XCTAssertEqual(v.primaryLoad?.value, 0.1)
+        v.memory = 0.15
+        XCTAssertEqual(v.primaryMemory?.name, "MEM")
+        XCTAssertEqual(v.primaryMemory?.value, 0.15)
+        v.gpuMemory = 0.79
+        v.gpuMemoryTotalGB = 96
+        XCTAssertEqual(v.primaryMemory?.name, "VRAM")
+        XCTAssertEqual(v.primaryMemory?.value, 0.79)
+        var v2 = v; v2.gpuMemory = 0.85
+        XCTAssertEqual(v.face, v2.face)
     }
 }
 
