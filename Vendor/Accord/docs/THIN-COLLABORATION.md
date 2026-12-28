@@ -110,14 +110,19 @@ address hear once, and again when the hold ends. Authenticated activity inside
 the grace reclaims the same claim and generation. After the grace the ordinary
 release path runs: managed resources wait for the provider's confirmed stop and
 an unconfirmed release stays held, while cooperative holds confirm the logical
-end. A successor inherits nothing — it must reserve again — and a silent holder
+end. When the same conversation reconnects under a new identity, its unfinished
+reservations move with it: same claim, same generation, `reservation.transferred` in
+the event log. They stay put if the earlier session still works in another conversation. A tile names a place rather than a conversation, so another agent in
+the same tile inherits nothing and must reserve again. A silent holder
 is never orphaned, since its stale-holder notice already covers it.
 
 This also works across host links. When a *local* session retires (any reason,
 including `closed` and `silent`) or revives, each linked host gets one durable
-`lifecycle` notice carrying `{session, event, reason, successor?, at}`; it is
-retried on the mail cadence and dropped after a week if the peer is down or too
-old to answer. The receiving host maps the session through `remote_routes` —
+`lifecycle` notice carrying `{session, event, reason, successor?, at}`, plus
+`inherits:true` when its holds move to that successor. Hosts before 0.12.0 ignore
+`inherits` and orphan the hold. Notices reach each host in order. A failing host is
+retried with growing gaps up to 30 seconds, one too old to answer is asked hourly,
+and a notice is dropped after a week. The receiving host maps the session through `remote_routes` —
 a link speaks only for its own sessions — and applies the same rules to the
 proxy actor: `closed` fences its claims at once, an orphaning reason marks its
 holds with `orphaned_at` at *receipt* time (grace counts from when the resource
@@ -133,8 +138,20 @@ the origin host — hears the orphan and end notices too.
 A window reservation warns its holder once per deadline before it ends, at a
 lead of 10% of the window clamped between one and fifteen minutes: extend with
 `accord_extend` or release. An extension changes the deadline and re-arms the
-warning; retired or closed holders are never warned, and deadlines stay
-authoritative regardless.
+warning; retired or closed holders are never warned. From that point every reply to
+the holder also carries `holdsEnding`, until it extends or releases.
+
+An ended window nobody else is waiting for is kept a little longer: up to 15 minutes,
+never more than the window's own length or the resource's ownership limit. The
+reservation shows `graceUntil`, no new process may start under it, and extending
+continues the same generation. A waiter, for the resource or its pool, ends the grace at once, and a coordinator
+restart gives none. Orphaned and heartbeat reservations never have one.
+
+An operation on a reservation needs only its id: the coordinator remembers which linked
+host owns it. `host` accepts a linked host's name as well as its authority. With at
+least five past holds of a resource, a reservation at least three times longer than
+usual gets `advice`, and held resources show a `likelyFreeAt` estimate. It is a hint;
+only a grant means the resource is yours.
 
 The ten-minute prune also ages out cooperative resources: one whose effective
 `ageOutMs` is positive is removed once nothing holds, awaits or depends on it

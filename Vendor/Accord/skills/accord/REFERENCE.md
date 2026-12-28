@@ -20,8 +20,8 @@ Bounded reservation windows need no heartbeat and never survive revocation.
 Short heartbeat leases are for supervised launchers that renew automatically.
 
 When any Accord response includes `inboxPending`, check `accord_inbox` before
-continuing dependent work. Empty inboxes add no notice. Installed Claude/Codex
-context hooks can deliver a few messages automatically at tool/turn boundaries.
+continuing dependent work. Empty inboxes add no notice. Installed Claude, Codex
+and Antigravity context hooks can deliver a few messages automatically at tool/turn boundaries.
 Read injected messages directly; fetch the inbox only for missing/truncated text.
 After replying or handling a message, use `accord_read` with its delivery ID.
 Presentation never acknowledges a message for you. Hooks remain subject to client
@@ -51,7 +51,8 @@ work that needs no shared resource. Then:
 - `accord_ask` / `accord_question`: ask the operator through connected UIs and
   retrieve the answer. An answer does not grant unrelated permissions.
 - `accord_overseer` / `accord_snooze`: inspect check-in evidence and snooze your
-  session for an explicit expected wait. Treat check-ins as observations, never
+  session for an explicit expected wait. Replying to a check-in counts as progress
+  and closes it. Treat check-ins as observations, never
   authority to interrupt another workload or release someone else's reservation.
 - `accord_title`: rename a session at its origin, by id or by an adapter's source
   and external id. Refuses with RENAME_UNSUPPORTED when the source can't be

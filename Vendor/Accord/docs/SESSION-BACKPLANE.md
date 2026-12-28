@@ -108,11 +108,13 @@ reopening source gates is explicit.
 
 ## Overseer
 
-The built-in `quiet-work` rule checks working sessions after 15 minutes without
-meaningful progress. Waiting, completed, private and snoozed sessions are excluded.
-An expected wait also suppresses quiet-work checks. Every incident records its
-observations, attempts and resolution. Cooldown defaults to 15 minutes, at most
-three check-ins per episode. A restarted monitor does not resend the same attempt.
+The built-in `quiet-work` rule asks once about a working session after 30 minutes
+without meaningful progress, and at most once in four hours for the same session.
+Waiting, completed, private and snoozed sessions are excluded, as are sessions with
+an expected wait, a running reservation or an active job, and scanned transcripts no
+Accord session joined from. An agent seen through several records is asked through one.
+A reply to the check-in counts as progress and closes it. Every incident records its
+observations, attempts and resolution. A restarted monitor does not resend the same attempt.
 
 Configure an operator rule with `accord policy --input rule.json`:
 
@@ -195,7 +197,10 @@ incidents with reason `subject-retired`. A holder retired by `tile-closed`,
 holds in `preparing` or `running`: the reservation marks `orphaned_at` with the
 retirement reason and releases after the resource's `orphanGraceMs` (default
 fifteen minutes), the same fence an expired lease takes. Revival inside the
-grace reclaims the hold; a successor inherits nothing and must reserve again.
+grace reclaims the hold. A conversation that reconnects under a new identity (a
+trusted native binding such as `claude` or `codex`, not a tile) is the same holder: its unfinished
+reservations move to the new identity with the same claim and generation, unless the
+earlier session was closed. Any other successor inherits nothing and must reserve again.
 The successor and each `lifecycle.notify` address are told once when the hold
 orphans and once when it ends.
 

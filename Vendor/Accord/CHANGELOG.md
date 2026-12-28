@@ -1,5 +1,63 @@
 # Changelog
 
+## 0.12.0 — 2026-12-28
+
+Fixes drawn from several weeks of real use.
+
+Reservations
+- A conversation that reconnects under a new identity keeps its reservations and queue
+  places, on this host and on linked ones. It used to orphan its own holds.
+- An ended window nobody is waiting for is kept up to 15 minutes, so a late holder can
+  extend it. Every reply to the holder carries `holdsEnding` before that.
+- Reservation operations find the owning host from the id, and `host` accepts a name.
+  Omitting it used to fail as "Unknown reservation".
+- Long reservations get `advice` based on past holds; held resources show `likelyFreeAt`.
+
+Messages and check-ins
+- A reply to a check-in counts as progress and closes it. Nothing read those replies before.
+- One check-in per quiet spell, after 30 minutes, and none while a reservation or job is
+  running or when no agent would read it.
+- Senders are told when a session ends without reading their messages.
+- An empty inbox tells a session with a working wake hook that it need not poll.
+
+Discovery
+- `accord_find` and `accord_bootstrap` show an agent with no progress for 30 minutes as
+  `quiet`, with the age of its last progress.
+- `accord_bootstrap` lists your own reservations, and held or awaited resources on every
+  host first, with host names.
+- `accord_find` returns only resources matching the query and counts the rest.
+  Enforcement text stays on `accord_resources`.
+
+Service
+- Delivery to a failing host backs off. A host too old for lifecycle notices was retried
+  many times a second without end; it is now asked hourly.
+- `session.observed` is recorded only when state or privacy changes, and kept 14 days.
+- The macOS service keeps a log, including which child process exited and why.
+
+Machine telemetry
+- A GPU driver that hangs no longer holds up CPU and memory readings, and never has more than
+  one stuck probe of a kind.
+- `ACCORD_WINDOWS_GPU=1` reads Windows GPU counters, including from WSL, when `nvidia-smi`
+  fails or stalls. See [Windows GPU counters](docs/WINDOWS-GPU.md).
+- The board shows VRAM for a GPU with memory of its own.
+
+## 0.11.0 — 2026-12-28
+
+- Antigravity is a supported client. `accord install` adds one plugin that its app and `agy`
+  both load: the MCP server, startup instructions, the skill, and hooks that show waiting mail
+  before the next model call and hold a turn that announced it is waiting. The app's single MCP
+  process serves every conversation; each one now gets its own address.
+
+## 0.10.1 — 2026-12-27
+
+- Long transcripts no longer raise false check-ins. When the latest part of a
+  transcript held nothing readable, such as one very large tool result, the
+  observer reported the session's opening prompt as new activity and its start
+  time as its latest progress. The start of a transcript now only identifies a
+  known session, and a session's progress time never moves backwards.
+- Unread check-ins are withdrawn once their incident is over, including any
+  already waiting from earlier releases. Other mail is untouched.
+
 ## 0.10.0 — 2026-11-23
 
 - Tile agent resolution: `bridge-inbox` for `tessera` observations now serves

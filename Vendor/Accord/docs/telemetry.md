@@ -37,7 +37,8 @@ cache. Concurrent readers share one collection. A refresh waits at most 2.2
 seconds; each subprocess has a 1.5-second timeout, a forced kill on timeout, and
 a 512 KiB output cap. A hung collector retains its single flight, so repeated
 requests cannot spawn an accumulating probe backlog. Failed collection retries
-are delayed by two seconds. Caches vanish on restart.
+are delayed by two seconds. Caches vanish on restart. On Windows and WSL,
+[Windows GPU counters](WINDOWS-GPU.md) can stand in for a stalled NVIDIA driver.
 
 Responses contain `schema: 1`, `authority`, `hostname`, `sampledAt` (Unix
 milliseconds at collection start), `ageMs` (monotonic elapsed time at the host),

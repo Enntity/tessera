@@ -22,7 +22,8 @@ import { Attention } from './attention.mjs';
 import { Store } from './store.mjs';
 import { bootstrapView } from './bootstrap-view.mjs';
 import { find as compactFind } from './compact.mjs';
-import { createHttp, bearer, readBody, hash, request, integer, requireThat, loopbackUrl, text } from './common.mjs';
+import { createHttp, bearer, readBody, hash, request, integer, requireThat, loopbackUrl, text, notices } from './common.mjs';
+import { warningLead } from './reservation-policy.mjs';
 import { orphanGraceDefaultMs, cooperativeAgeOutDefaultMs } from './lifecycle.mjs';
 
 export function coordinator({ db, claimSecret, driverUrl, driverToken, driverInstance, leaderMs = 5000, tickMs = 100, hostName = 'local', telemetryCollectors, driverRequest=request, hostWorkloads=createWorkloads(), linksDir=join(homedir(),'.config','accord','links') }) {
@@ -117,12 +118,11 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
         AND (s.id IS NULL OR (s.retired_at IS NULL AND s.closed_at IS NULL AND s.expires_at>?))
         AND (rr.actor IS NULL OR rr.retired_at IS NULL)
         AND (r.warned_deadline IS NULL OR r.warned_deadline!=c.deadline)`).all(store.now())){
-      const lead=Math.min(Math.max(Math.floor(w.duration_ms*0.1),60000),900000);
-      if(store.now()<w.deadline-lead)continue;
+      if(store.now()<w.deadline-warningLead(w.duration_ms))continue;
       const to=collaboration.holder(w.actor);if(!to)continue;
       try{
         collaboration.send(overseer.actor,{key:`expiring:${w.claim}:${w.generation}:${w.deadline}`,to,kind:'message',
-          text:`Accord reports reservation ${w.reservation} on ${w.resource} ends at ${new Date(w.deadline).toISOString()}. Extend with accord_extend if you still need it; otherwise release it.`});
+          text:`Accord reports reservation ${w.reservation} on ${w.resource} ends at ${new Date(w.deadline).toISOString()}. Extend with accord_extend if you still need it; otherwise release it. It is kept a little longer only while nobody else waits.`});
       }catch{continue;}
       store.mutate(()=>store.db.prepare('UPDATE reservations SET warned_deadline=? WHERE id=? AND (warned_deadline IS NULL OR warned_deadline!=?)').run(w.deadline,w.reservation,w.deadline));
     }
@@ -184,6 +184,7 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
   queueReconcile(tickMs);
   let monitoring=false;
   const overseerTimer=setInterval(async()=>{if(closed||unhealthy||monitoring)return;monitoring=true;try{
+    try{overseer.receive();}catch{/* The next pass retries. */}
     overseer.quiet();
     const rules=overseer.rules().filter(r=>r.enabled&&r.kind==='idle-resource');
     if(rules.length){
@@ -200,6 +201,7 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
       }));
     }
     overseer.dispatch();
+    overseer.withdraw();
   }catch{/* Keep ownership reconciliation independent of observation failures. */}finally{monitoring=false;}},10000);
   // A provider that no longer offers a resource says so; the resource leaves once idle.
   // The coordinator forgets it first, so no new claim can reach a driver being removed.
@@ -216,6 +218,8 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
           text:`Accord lifecycle: session ${holder.session} is silent but still holds ${holder.resource} (claim ${holder.claim}, generation ${holder.generation}, deadline ${holder.deadline}). It is stale, not retired. Reserve only if needed.`});
       }catch{/* A notice is a hint. */}
     }catch{/* The next pass retries. */}
+    try{collaboration.reportUnread(overseer.actor);}catch{/* The next pass retries. */}
+    try{for(let i=0;i<20&&!closed&&store.pruneHistory();i++)await new Promise(setImmediate);}catch{/* The next pass retries. */}
     try{store.ageOutCooperative();}catch{/* The next pass retries. */}
     try{
       const managed=store.db.prepare("SELECT id FROM resource_bindings WHERE plugin='managed-http'").all().map(r=>r.id);
@@ -259,7 +263,7 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
       const orphan=holder&&store.db.prepare('SELECT orphaned_at,orphan_reason FROM reservations WHERE task_id=?').get(holder.task_id);
       return {id:`${store.authority}/${resource.id}`,localId:resource.id,...(resource.pool?{pool:resource.pool}:{}),plugin:resource.plugin??'artifact',asset:resource.asset??'builtin:artifact',
         label:status?.label??resource.id,maxOwnershipMs:resource.allow_indefinite?null:resource.max_ownership_ms??28800000,orphanGraceMs:resource.orphan_grace_ms??orphanGraceDefaultMs,...(resource.plugin==='cooperative'?{ageOutMs:resource.age_out_ms??cooperativeAgeOutDefaultMs}:{}),externalWorkloads:status?.externalWorkloads??null,hosts:status?.hosts??[],queue,state:!driverError&&!status?.blocked&&!holder&&!status.claim_id?(queue.length?'queued':'unclaimed'):holder?'held':'unknown',enforcement:resource.enforcement??'artifact-API',driver:driverError||'reachable',
-        holder:holder?{claim:holder.id,actor:holder.actor,address:holder.origin_authority?`${holder.origin_authority}/${holder.origin_session}`:`${store.authority}/${holder.actor}`,label:holder.label,generation:holder.generation,state:holder.state,deadline:holder.deadline,task:holder.task_id,...(orphan?.orphaned_at!==null&&orphan?{orphaned:{since:orphan.orphaned_at,reason:orphan.orphan_reason,releaseAt:orphan.orphaned_at+(resource.orphan_grace_ms??orphanGraceDefaultMs)}}:{})}:null};
+        holder:holder?{claim:holder.id,actor:holder.actor,address:holder.origin_authority?`${holder.origin_authority}/${holder.origin_session}`:`${store.authority}/${holder.actor}`,label:holder.label,generation:holder.generation,state:holder.state,deadline:holder.deadline,likelyFreeAt:store.likelyFreeAt(holder),task:holder.task_id,...(orphan?.orphaned_at!==null&&orphan?{orphaned:{since:orphan.orphaned_at,reason:orphan.orphan_reason,releaseAt:orphan.orphaned_at+(resource.orphan_grace_ms??orphanGraceDefaultMs)}}:{})}:null};
     }));
     store.assertLeader();
     return {protocol:'accord/1',authority:store.authority,name:hostName,epoch:store.epoch,observedAt:store.now(),paused:board.paused,pools:collaboration.pools(resources),
@@ -280,6 +284,21 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
     let rows=[];
     try{rows=readdirSync(linksDir).filter(f=>f.endsWith('.json')).flatMap(f=>{try{const j=JSON.parse(readFileSync(join(linksDir,f),'utf8'));return typeof j.host==='string'&&typeof j.authority==='string'?[{host:j.host,authority:j.authority}]:[];}catch{return[];}});}catch{/* No link directory. */}
     linkFileCache={at:store.now(),rows};return rows;
+  }
+  const hostNames=()=>new Map([...linkFiles().map(l=>[l.authority,l.host]),[store.authority,hostName]]);
+  // Labels for people and models; an address always keeps the authority.
+  function named(hosts){
+    const names=hostNames();
+    for(const h of hosts){const name=names.get(h.authority);if(!name)continue;h.name=name;for(const r of h.resources??[])r.host=name;}
+    return hosts;
+  }
+  // The host an operation belongs to: this one if it owns the reservation, else the host
+  // given by id or name, else the linked host remembered for the reservation.
+  function targetHost({host,operation,args}){
+    const known=['reservation','release','renew','start','process','workload-register','workload-launch','workload-list'].includes(operation)&&typeof args?.id==='string'?collaboration.hostOf(args.id):undefined;
+    if(known===store.authority||!host||known&&host===store.authority)return known;
+    const names=hostNames(),same=[...names].filter(([,name])=>name===host);
+    return !names.has(host)&&same.length===1?same[0][0]:host; // An ambiguous name is refused as an unknown host.
   }
   const telemetryFlights=new Map();
   async function hostTelemetry(authority,actor){
@@ -416,7 +435,7 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
     if(operation==='announce'){const result=collaboration.announce(actor,args);awareness.announce(actor,args);return result;}
     if(operation==='find'){
       const [result,local]=await Promise.all([collaboration.find(args.query??'',args.local!==true,collaboration.address(actor),{includeRetired:args.includeRetired===true}),catalog()]);
-      result.hosts[0].resources=local.resources;
+      result.hosts[0].resources=local.resources;named(result.hosts);
       return args.detail===true?result:compactFind(result,args.query??'');
     }
     if(operation==='schedule')return schedules.create(actor,args);
@@ -431,7 +450,8 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
     if(operation==='inbox'){
       integer(args.waitMs??0,'waitMs',0,3600000);
       if(args.waitMs)await attention.wait(()=>collaboration.pendingCount(actor)>0||null,args.waitMs,signal,actor.id);
-      return args.limit!==undefined||args.cursor!==undefined?collaboration.inboxPage(actor,args):collaboration.inbox(actor,{all:args.all===true});
+      const page=args.limit!==undefined||args.cursor!==undefined?collaboration.inboxPage(actor,args):collaboration.inbox(actor,{all:args.all===true});
+      return page.messages.length||!attention.hasWakeHook(actor)?page:{...page,next:'A direct message wakes this session. End your turn instead of polling.'};
     }
     if(operation==='notify')return collaboration.notify(actor,args);
     if(operation==='read')return collaboration.read(actor,args);
@@ -441,7 +461,7 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
     if(operation==='reserve'&&!store.db.prepare('SELECT 1 FROM session_views WHERE id=?').get(actor.id))awareness.report(actor,{key:'reservation-session-view',title:actor.session?.label??'Resource holder',state:'working'});
     if(operation==='reserve'&&managers.owns(args.resource))return managers.reserve(actor,args);
     if(['reservation','release','renew'].includes(operation)&&store.db.prepare('SELECT 1 FROM manager_requests WHERE id=?').get(args.id)){if(operation==='reservation')return managers.status(actor,args.id);if(operation==='release')return managers.release(actor,args);return managers.renew(actor,args);}
-    if(operation==='reserve'){const r=collaboration.reserve(actor,args);void reconcile();return collaboration.reservation(actor,r.id);}
+    if(operation==='reserve'){const r=collaboration.reserve(actor,args);void reconcile();const view=collaboration.reservation(actor,r.id),advice=collaboration.advice(view.resource,view.durationMs);return {...view,...(advice?{advice}:{})};}
     if(operation==='reservation')return collaboration.reservation(actor,args.id);
     if(operation==='release'){const r=collaboration.release(actor,args.id,args);void reconcile();return r;}
     if(['renew','start','process','workload-register','workload-launch','workload-list'].includes(operation)){
@@ -528,10 +548,12 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
       const body=await readBody(req);return store.command(actor,body,'link.remove',()=>{store.db.prepare('DELETE FROM links WHERE authority=?').run(body.authority);return {removed:body.authority};});
     }
     if(url.pathname==='/v1/collaboration'&&req.method==='POST'){
-      const body=await readBody(req);
+      const body=await readBody(req);body.host=targetHost(body);
       if(body.host&&body.host!==store.authority){
         requireThat(['capabilities','resources','reserve','reservation','release','renew','start','process','workload-register','workload-launch','workload-list','telemetry','metadata','sessions','session-read','jobs','job','overseer','session-snooze','memories','memory-read','schedule','schedules','schedule-cancel','schedule-pause'].includes(body.operation),'FORBIDDEN','Operation cannot be forwarded',403);
-        return attachWorkloads(await collaboration.forward(body.host,body.operation,body.args,actor),actor,body.operation);
+        const value=await collaboration.forward(body.host,body.operation,body.args,actor);
+        try{collaboration.track(body.host,actor,body.operation,body.args,value);}catch{/* A lost hint costs only the shortcut. */}
+        return attachWorkloads(value,actor,body.operation);
       }
       if(body.operation==='sessions'&&!body.host)return sessionsAcrossHosts(actor,body.args);
       if(body.operation==='memories'&&!body.host)return memoriesAcrossHosts(actor,body.args);
@@ -542,7 +564,8 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
       if(!store.db.prepare('SELECT actor FROM participants WHERE actor=?').get(actor.id))collaboration.announce(actor,{key:'bootstrap-registration',label:actor.session?.label??actor.id,capabilities:[],activity:'available'});
       const [local,peers,directory]=await Promise.all([host(),network(),collaboration.find('',true,collaboration.address(actor))]);
       store.authenticate(credential);
-      return bootstrapView({actor,local,peers,directory,inbox:collaboration.inbox(actor),learnings:memory.learnings()});
+      named(directory.hosts);
+      return bootstrapView({actor,local:{...local,name:hostName},peers,directory,holds:collaboration.holds(actor),inbox:collaboration.inbox(actor),learnings:memory.learnings()});
     }
     if (url.pathname === '/v1/network' && req.method === 'GET') return {hosts:[{status:'observed',host:await host()},...await network()]};
     if(url.pathname==='/v1/plugins'&&req.method==='GET')return {plugins};
@@ -650,15 +673,14 @@ export function coordinator({ db, claimSecret, driverUrl, driverToken, driverIns
     requireThat(false, 'NOT_FOUND', 'Unknown route', 404);
     };
     const pending=()=>{try{return collaboration.pendingCount(responseActor);}catch{return 'unknown';}};
-    const deliveryProblems=()=>collaboration.deliveryProblems(responseActor);
+    const ending=()=>{try{return collaboration.holdsEnding(responseActor);}catch{return undefined;}};
+    const attach=()=>({inboxPending:pending(),deliveryProblems:collaboration.deliveryProblems(responseActor),holdsEnding:ending()});
     let result;
-    try{result=await handle();}catch(error){if(responseActor?.role==='worker'){error.inboxPending=pending();error.deliveryProblems=deliveryProblems();}throw error;}
+    try{result=await handle();}catch(error){if(responseActor?.role==='worker')Object.assign(error,attach());throw error;}
     // One indexed local count, no extra client request, no body duplication.
     // Discovery, federation and operator views never inherit another actor's mail.
     if(responseActor?.role==='worker'&&result&&typeof result==='object') {
-      const inboxPending=pending();
-      const problems=deliveryProblems();
-      if(inboxPending||problems)return {...result,...(inboxPending?{inboxPending}:{}),...(problems?{deliveryProblems:problems}:{})};
+      const extra=notices(attach());if(Object.keys(extra).length)return {...result,...extra};
     }
     return result;
   });

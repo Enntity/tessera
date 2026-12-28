@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: MIT
 // What a model reads. Full records stay on the HTTP API; every character here is paid
 // for by every agent that calls the tool, so defaults and empties are left out.
+import { notices } from './common.mjs';
+import { quietAfterMs } from './lifecycle.mjs';
 const clip=(s,n)=>typeof s==='string'&&s.length>n?s.slice(0,n-1)+'…':s;
 const clean=o=>Object.fromEntries(Object.entries(o).filter(([,v])=>v!==undefined&&v!==null&&v!==''&&!(Array.isArray(v)&&!v.length)));
 const rank={recent:0,unknown:1,offline:2};
-export const participant=p=>clean({address:p.address,label:clip(p.label,60),activity:clip(p.activity,120),state:p.state==='working'?undefined:p.state,
+// Presence proves a process, not work: progress age decides what "working" is worth.
+export const quiet=p=>p.state==='quiet'||p.state==='working'&&p.progressAt>0&&Date.now()-p.progressAt>quietAfterMs;
+const age=ms=>ms<3600000?`${Math.floor(ms/60000)}m`:ms<172800000?`${Math.floor(ms/3600000)}h`:`${Math.floor(ms/86400000)}d`;
+export const byProgress=(a,b)=>quiet(a)-quiet(b)||(b.progressAt??b.lastSeen??0)-(a.progressAt??a.lastSeen??0);
+export const participant=p=>clean({address:p.address,label:clip(p.label,60),activity:clip(p.activity,120),state:quiet(p)?'quiet':p.state==='working'?undefined:p.state,progress:quiet(p)&&p.progressAt?`${age(Date.now()-p.progressAt)} ago`:p.progress,
   presence:p.presence==='recent'?undefined:p.presence,location:clip(p.location,80),capabilities:p.capabilities?.slice(0,5).map(c=>clip(c,40)),
   title:p.agent?.title&&p.agent.title!==p.label?clip(p.agent.title,60):undefined,
   client:p.agent?.client,
   tile:p.agent?.tile?p.agent.tile.id.slice(0,8)+(p.agent.tile.role==='nested'?'·nested':''):undefined,
   task:clip(p.agent?.task,80)});
-const holder=h=>h&&clean({label:clip(h.label,60),address:h.address,deadline:h.deadline,state:h.state==='running'?undefined:h.state});
+const holder=h=>h&&clean({label:clip(h.label,60),address:h.address,deadline:h.deadline,likelyFreeAt:h.likelyFreeAt,state:h.state==='running'?undefined:h.state});
 const zDate=ms=>new Date(ms).toISOString().slice(0,16).replace('T',' ')+'Z';
 export function workloadLines(workloads){
   const items=workloads?.items??[],lines=items.map(item=>{
@@ -26,9 +32,10 @@ export function workloadLines(workloads){
   return shown;
 }
 // The legacy artifact slot and idle pool slots only add noise; pools are summarised once.
-export function resources(list=[],pools){
+// Plugin says what a hold means; the longer enforcement text is for one resource at a time.
+export function resources(list=[],pools,{detail=false}={}){
   const shown=list.filter(r=>r.holder||r.state!=='unclaimed'||(r.plugin!=='artifact'&&r.localId!=='artifact'&&!r.pool));
-  const entries=shown.map(r=>clean({id:r.id,pool:r.pool,state:r.state,plugin:r.plugin,enforcement:clip(r.enforcement,160),hosts:r.hosts,queued:(r.queued??r.queue?.length)||undefined,holder:holder(r.holder),workloads:r.workloads?workloadLines(r.workloads):undefined}));
+  const entries=shown.map(r=>clean({id:r.id,host:r.host,pool:r.pool,state:r.state,plugin:r.plugin,enforcement:detail||r.state==='unknown'?clip(r.enforcement,160):undefined,hosts:r.hosts,queued:(r.queued??r.queue?.length)||undefined,holder:holder(r.holder),workloads:r.workloads?workloadLines(r.workloads):undefined}));
   // Group once; a fleet can have a distinct pool on every host.
   const groups=new Map();
   if(!pools)for(const r of list)if(r.pool){
@@ -41,21 +48,24 @@ export function resources(list=[],pools){
 }
 const hostLists=hosts=>{
   const known=new Map();for(const h of hosts)if(h.status==='unknown'||!known.has(h.authority))known.set(h.authority,h.status);
-  return clean({hosts:[...known.keys()],unknownHosts:[...known].filter(([,s])=>s==='unknown').map(([a])=>a)});
+  return clean({hosts:[...known.keys()].map(a=>{const name=hosts.find(h=>h.authority===a&&h.name)?.name;return name?`${name} (${a})`:a;}),unknownHosts:[...known].filter(([,s])=>s==='unknown').map(([a])=>a)});
 };
-export function bootstrap({address,announced,participants=[],resourceList,pools,hosts=[],recent,observed,inboxPending,deliveryProblems,learnings}){
+export function bootstrap({address,announced,participants=[],resourceList,pools,hosts=[],recent,observed,holds,moreResources,learnings,...rest}){
   const peers=participants.slice(0,5).map(participant);
   return {participants:peers,...clean({address,announced:announced||undefined,moreParticipants:Math.max(0,(recent??peers.length)-peers.length)||undefined,
-    ...resources(resourceList,pools),...hostLists(hosts),observed:observed||undefined,inboxPending:inboxPending||undefined,deliveryProblems,
+    holds:holds?.map(h=>clean({id:h.id,resource:h.resource,state:h.state,deadline:h.deadline})),...resources(resourceList,pools),moreResources:moreResources||undefined,...hostLists(hosts),observed:observed||undefined,...notices(rest),
     learnings:(learnings??[]).slice(0,5).map(l=>clean({name:l.name,type:l.type,description:clip(l.description,120),source:l.source,updated:l.updated}))})};
 }
 export function find(result,query=''){
-  const ranked=[...(result.participants??[])].sort((a,b)=>(rank[a.presence]??0)-(rank[b.presence]??0)||(b.lastSeen??0)-(a.lastSeen??0));
+  const ranked=[...(result.participants??[])].sort((a,b)=>(rank[a.presence]??0)-(rank[b.presence]??0)||byProgress(a,b));
   const matched=query?ranked:ranked.filter(p=>p.presence!=='offline'),hosts=result.hosts??[],limit=query?20:12;
-  const hostMap=new Map();for(const h of hosts)if(h.status==='unknown'||!hostMap.has(h.authority))hostMap.set(h.authority,{authority:h.authority,status:h.status,...(h.reason?{reason:h.reason}:{})});
+  const hostMap=new Map();for(const h of hosts)if(h.status==='unknown'||!hostMap.has(h.authority))hostMap.set(h.authority,{authority:h.authority,...(h.name?{name:h.name}:{}),status:h.status,...(h.reason?{reason:h.reason}:{})});
+  const all=resources(result.resources??hosts.flatMap(h=>h.resources??[]),result.pools),words=query.toLowerCase().match(/[\p{L}\p{N}_-]{3,}/gu)??[];
+  const named=r=>!words.length||words.some(w=>[r.id,r.host,r.pool,r.plugin,...(r.hosts??[]),r.holder?.label,r.holder?.address].join(' ').toLowerCase().includes(w));
+  const kept={resources:all.resources?.filter(named),pools:all.pools?.filter(named)},others=(all.resources?.length??0)-(kept.resources?.length??0);
   const view={participants:[],...clean({participants:matched.slice(0,limit).map(participant),moreParticipants:(result.moreParticipants??0)+Math.max(0,matched.length-limit)||undefined,
-    ...resources(result.resources??hosts.flatMap(h=>h.resources??[]),result.pools),hosts:[...hostMap.values()],
-    observed:(result.observed??result.observations?.length)||undefined,inboxPending:result.inboxPending,deliveryProblems:result.deliveryProblems,
+    ...kept,otherResources:(result.otherResources??0)+others||undefined,hosts:[...hostMap.values()],
+    observed:(result.observed??result.observations?.length)||undefined,...notices(result),
     moreResources:result.moreResources,moreHosts:result.moreHosts,
     next:'Observers are history, not extra peers. Search history with accord_sessions; use accord_resources for full resources.'})};
   // Count each removed entry once, including UTF-8 and JSON escaping. Repeatedly
@@ -103,9 +113,9 @@ export function sessions(result){
 // Stable ID pages retain complete compact records and pool summaries. A cursor
 // includes record kind: a legacy resource and a pool can share a displayed ID.
 export function resourcePage(result,{cursor='',limit=20}={}){
-  const after=cursor?`${cursor.slice(2)}\0${cursor[0]}`:'',compact=resources(result.resources,result.pools),rows=[...(compact.resources??[]).map(value=>({kind:'resources',value})),...(compact.pools??[]).map(value=>({kind:'pools',value}))]
+  const after=cursor?`${cursor.slice(2)}\0${cursor[0]}`:'',compact=resources(result.resources,result.pools,{detail:true}),rows=[...(compact.resources??[]).map(value=>({kind:'resources',value})),...(compact.pools??[]).map(value=>({kind:'pools',value}))]
     .map(r=>({...r,key:`${r.value.id}\0${r.kind[0]}`})).filter(r=>r.key>after).sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
-  const page={resources:[],...(result.inboxPending?{inboxPending:result.inboxPending}:{}),...(result.deliveryProblems?{deliveryProblems:result.deliveryProblems}:{})};
+  const page={resources:[],...notices(result)};
   let bytes=Buffer.byteLength(JSON.stringify(page)),count=0,last;
   for(const {kind,value} of rows){const size=Buffer.byteLength(JSON.stringify(value))+16;if(count>=limit||(count&&bytes+size>8192-512))break;
     (page[kind]??=[]).push(value);bytes+=size;count++;last=`${kind[0]}:${value.id}`;}

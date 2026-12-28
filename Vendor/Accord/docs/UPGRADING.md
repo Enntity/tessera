@@ -13,6 +13,37 @@ second authority or copy tokens between hosts. Keep the previous package availab
 binary rollback; database rollback is a separate recovery operation and can invalidate
 fencing history. See [recovery](RECOVERY.md).
 
+## Install 0.12.0
+
+```sh
+npm install -g https://github.com/Enntity/accord/releases/download/v0.12.0/enntity-accord-0.12.0.tgz
+accord install
+```
+
+Migration 25 is additive: it creates `remote_reservations`, which remembers the host
+that owns each reservation made on a linked host. Linked hosts can upgrade in any
+order; a hold on an older host still orphans when its conversation reconnects.
+
+- The built-in `quiet-work` rule changes to one check-in after 30 minutes, unless you
+  edited it.
+- On macOS, `accord install` rewrites the launchd service to keep its output in
+  `service.log` in the data directory, trimmed at each start once it passes 5 MB. It
+  loads after the usual service reload.
+- `session.observed` events older than 14 days are deleted over the first hours.
+  SQLite reuses that space, so the file stops growing but does not shrink. To shrink
+  it, stop the service and run `VACUUM` on `coordinator.sqlite`.
+
+## Install 0.10.1
+
+```sh
+npm install -g https://github.com/Enntity/accord/releases/download/v0.10.1/enntity-accord-0.10.1.tgz
+accord install
+```
+
+No migration. Within seconds of the restart, unread check-ins whose incident is
+already over are marked read, so an inbox that had collected them shrinks. To roll
+back, reinstall 0.10.0 against the same database.
+
 ## Install 0.10.0
 
 ```sh

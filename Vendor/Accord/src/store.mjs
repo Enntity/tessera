@@ -6,7 +6,7 @@ import { awarenessSchema } from './session-awareness.mjs';
 import { continuitySchema, persistentDeadline, upgradeSessionContinuity } from './session-continuity.mjs';
 import { discoveryCleanupSchema } from './discovery-cleanup.mjs';
 import { messengerClaimsSchema } from './messenger-claims.mjs';
-import { windowDuration } from './reservation-policy.mjs';
+import { windowDuration, windowGraceMs } from './reservation-policy.mjs';
 import { database, transaction, hash, id, requireThat, text, integer, monotonicWallClock } from './common.mjs';
 import { applyRetirement, enqueueLifecycle, orphanGraceDefaultMs, cooperativeAgeOutDefaultMs } from './lifecycle.mjs';
 
@@ -110,7 +110,12 @@ export class Store {
       CREATE INDEX rename_requests_pending ON rename_requests(state,source,created_at);`,
       // Migration 24: Messenger identity claims, one holder each, and the
       // lease tokens Accord keeps so a holder's reply can acknowledge.
-      messengerClaimsSchema]); this.now = now; this.leaderMs = leaderMs;
+      messengerClaimsSchema,
+      // Migration 25: where this host's agents reserved on linked hosts, so an
+      // id alone finds its host. The owning host stays the only authority.
+      `CREATE TABLE remote_reservations(id TEXT PRIMARY KEY, actor TEXT NOT NULL, authority TEXT NOT NULL, resource TEXT NOT NULL,
+        state TEXT NOT NULL, deadline INTEGER, duration_ms INTEGER, updated_at INTEGER NOT NULL);
+      CREATE INDEX remote_reservations_actor ON remote_reservations(actor);`]); this.now = now; this.leaderMs = leaderMs;
     transaction(this.db, () => {
       this.db.prepare("INSERT OR IGNORE INTO meta VALUES('authority',?)").run(id());
       this.db.prepare("INSERT OR IGNORE INTO meta VALUES('paused','false')").run();
@@ -403,7 +408,7 @@ export class Store {
     return this.command(actor, body, `renew:${claimId}`, () => {
       const claim = this.owned(actor, claimId);
       const reservation=this.task(claim.task_id).kind==='reservation';
-      requireThat((claim.state === 'running' || (reservation && claim.state === 'preparing')) && claim.deadline > this.now(),
+      requireThat((claim.state === 'running' || (reservation && claim.state === 'preparing')) && this.heldUntil(claim) > this.now(),
         'STALE_CLAIM', 'Claim is not active');
       const duration = windowDuration(body);
       requireThat(duration === null || reservation, 'INVALID_INPUT', 'Windows are only available for reservations', 400);
@@ -448,6 +453,38 @@ export class Store {
       this.emit('admission.changed', { paused: body.paused, actor: actor.id }); return { paused: body.paused };
     });
   }
+  // When an unreleased claim is fenced: its deadline, or for a running window with a
+  // live holder and nobody waiting, a grace after it. The ownership limit still binds.
+  heldUntil(claim) {
+    const r = claim.state === 'running' && this.db.prepare('SELECT duration_ms,orphaned_at FROM reservations WHERE task_id=?').get(claim.task_id);
+    if (!r || r.duration_ms === null || r.orphaned_at !== null || this.awaited(claim.resource)) return claim.deadline;
+    const limit = this.ownershipLimit(claim.resource) ?? Infinity;
+    return Math.max(claim.deadline, Math.min(claim.deadline + Math.min(r.duration_ms, windowGraceMs), claim.created_at + limit));
+  }
+  // How long recent holders really kept a resource (upper quartile), or null without enough history.
+  typicalHold(resource) {
+    const held = this.db.prepare(`SELECT e.at-c.created_at ms FROM events e JOIN claims c ON c.id=json_extract(e.data,'$.claim')
+      WHERE e.kind='claim.released' AND c.resource=? AND c.outcome='released' ORDER BY e.at DESC LIMIT 20`).all(resource).map(r => r.ms).sort((a, b) => a - b);
+    return held.length < 5 ? null : held[Math.ceil(held.length * 0.75) - 1];
+  }
+  likelyFreeAt(claim) {
+    const usual = this.typicalHold(claim.resource), at = usual === null ? 0 : claim.created_at + usual;
+    return at > this.now() && at < claim.deadline ? at : undefined;
+  }
+  // Observations are a feed, not ownership history: only that feed and settled
+  // delivery bookkeeping are trimmed. Returns whether another batch waits.
+  pruneHistory(batch = 5000) {
+    const now = this.now();
+    return this.mutate(() => {
+      this.db.prepare("DELETE FROM lifecycle_outbox WHERE state!='queued' AND created_at<?").run(now - 14 * 86400000);
+      this.db.prepare('DELETE FROM remote_reservations WHERE updated_at<?').run(now - 60 * 86400000);
+      return this.db.prepare("DELETE FROM events WHERE seq IN (SELECT seq FROM events WHERE kind='session.observed' AND at<? LIMIT ?)").run(now - 14 * 86400000, batch).changes === batch;
+    });
+  }
+  awaited(resource) {
+    return !!this.db.prepare(`SELECT 1 FROM tasks t LEFT JOIN reservations r ON r.task_id=t.id WHERE t.state='queued'
+      AND (t.resource=? OR r.pool IN (SELECT pool FROM resource_pools WHERE resource=?)) LIMIT 1`).get(resource, resource);
+  }
   sweep() {
     this.mutate(() => {
       for (const session of this.db.prepare('SELECT id FROM sessions WHERE closed_at IS NULL AND expires_at<=?').all(this.now())) {
@@ -455,6 +492,7 @@ export class Store {
         this.revokeSession(session.id); this.emit('session.expired', {session: session.id});
       }
       for (const claim of this.db.prepare("SELECT * FROM claims WHERE state IN ('preparing','running') AND deadline<=?").all(this.now())) {
+        if (this.heldUntil(claim) > this.now()) continue;
         this.fence(claim, 'lease expired');
         this.emit('claim.expired', { claim: claim.id, generation: claim.generation });
       }
@@ -473,10 +511,10 @@ export class Store {
   }
   nextDeadline(){
     const session=this.db.prepare('SELECT min(expires_at) at FROM sessions WHERE closed_at IS NULL').get().at;
-    const claim=this.db.prepare("SELECT min(deadline) at FROM claims WHERE state IN ('preparing','running')").get().at;
+    const claim=Math.min(...this.db.prepare("SELECT * FROM claims WHERE state IN ('preparing','running')").all().map(c=>this.heldUntil(c)));
     const queue=this.db.prepare("SELECT min(r.queued_until) at FROM tasks t JOIN reservations r ON r.task_id=t.id WHERE t.state='queued'").get().at;
     const sched=this.db.prepare("SELECT min(next_at) at FROM schedules WHERE state='active' AND next_at IS NOT NULL").get().at;
-    return Math.min(session??Infinity,claim??Infinity,queue??Infinity,sched??Infinity);
+    return Math.min(session??Infinity,claim,queue??Infinity,sched??Infinity);
   }
   pending() { return this.db.prepare("SELECT * FROM claims WHERE state IN ('preparing','releasing','revoking') ORDER BY created_at").all(); }
   activated(claimId) {

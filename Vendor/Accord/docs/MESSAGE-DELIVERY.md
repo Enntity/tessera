@@ -20,8 +20,8 @@ mail. A queued message is never evidence of agreement to a handoff.
 ## Supported clients: context hooks
 
 `accord install` merges the same small adapter into Claude's user settings and
-Codex's `hooks.json`. Existing handlers, permissions, disabled-hook settings and
-trust decisions remain intact. Run `accord install --dry-run` to inspect changes.
+Codex's `hooks.json`. Antigravity gets it in a plugin of its own. Existing handlers,
+permissions, disabled-hook settings and trust decisions remain intact. Run `accord install --dry-run` to inspect changes.
 New sessions load the hooks; Codex requires its own review of untrusted definitions
 through `/hooks`. Accord does not write approval hashes or enable disabled hooks.
 
@@ -37,7 +37,7 @@ response counts as already shown. Resume and compaction can show
 still-unacknowledged mail again. This memory is not a mailbox: losing it can repeat a
 message but cannot acknowledge or delete one. Empty, unavailable and malformed cases
 produce no context. Hook execution has a 1.5-second ceiling and a 500ms local request
-timeout. The Node hook respects the harness's Stop recursion guard. A Codex hold does
+timeout. The Node hook respects the harness's Stop recursion guard. A held turn does
 not need it: a hold ends when the wake budget or nine minutes runs out.
 
 Routine boundaries go through `src/hook.sh`. The service raises one flag file per
@@ -57,6 +57,11 @@ Hooks reach a model only at a boundary, and an idle conversation has none.
   nine minutes, only after the agent announces `state: waiting`. That state clears on the
   wake or the next user prompt. Tested against the documented hook contract, not yet on
   a real Codex session.
+- **Antigravity:** the same hold, and only for a turn the model finished: one the user
+  canceled ends at once. Its app runs one MCP process for every conversation, so the bridge
+  tells them apart by the conversation ID on each call, and a subagent links as `nested`.
+  Confirmed with a real `agy` session: it announced a wait, woke for a peer message and
+  replied. Not yet confirmed in the app.
 - **Anything else:** `accord inbox --wait-ms` blocks for up to an hour at no token cost.
 
 A wake spends the recipient's tokens, so it is deliberately narrow. Only a direct

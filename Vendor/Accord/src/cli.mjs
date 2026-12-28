@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { initialize, configuration, ensureBootstrap } from './config.mjs';
 import { driverHost } from './driver-host.mjs';
 import { coordinator } from './server.mjs';
-import { listen, listenLocal, hash, request, requireThat, loopbackUrl } from './common.mjs';
+import { listen, listenLocal, hash, request, requireThat, loopbackUrl, notices } from './common.mjs';
 import { AccordClient } from './client.mjs';
 
 import { homedir, hostname } from 'node:os';
@@ -16,7 +16,7 @@ import { buildSensors,sensorPath } from './native-sensors.mjs';
 import { detectClients } from './client-install.mjs';
 import { install } from './installer.mjs';
 import { ensureAccord } from './product-install.mjs';
-import { installService } from './service.mjs';
+import { installService, trimLog } from './service.mjs';
 import { profileAt, discover, notice, runAgent, inheritedClient, enrollProfile } from './bootstrap.mjs';
 import { connectHost,superviseLinks } from './connect.mjs';
 import { validateWorkloadConnector } from './workload-transport.mjs';
@@ -286,6 +286,9 @@ try {
     process.on('SIGTERM', () => void stop()); process.on('SIGINT', () => void stop());
   } else if (command === 'up') {
     configuration(directory); // explicit initialization; no overwrite or hidden enrollment
+    try{trimLog(directory);}catch{/* A log that cannot be trimmed must not stop the service. */}
+    const note=(event,detail)=>console.error(JSON.stringify({at:new Date().toISOString(),event,...detail}));
+    note('service.starting',{version});
     const driver = child('driver', ['--port', option('driver-port', '8788')]);
     let service,links,stopping=false;
     const stop = () => { if (stopping) return; stopping = true; links?.stop(); service?.kill('SIGTERM'); driver.kill('SIGTERM'); };
@@ -301,7 +304,10 @@ try {
       if(existsSync(profilePath)&&JSON.parse(readFileSync(profilePath,'utf8')).authority===configuration(directory).authority)links=superviseLinks({home,data:directory});
       // The supervisor shuts down its owned children when either service exits.
       await Promise.race([exited(driver), exited(service)]);
-      if (!stopping) process.exitCode=1; // Let the service manager restart after an unexpected child exit.
+      if (!stopping) {
+        process.exitCode=1; // Let the service manager restart after an unexpected child exit.
+        for(const [name,proc] of Object.entries({driver,coordinator:service}))if(proc.exitCode!==null||proc.signalCode!==null)note('service.child_exited',{child:name,code:proc.exitCode,signal:proc.signalCode});
+      }
     } finally {
       // Exit only once both have let go of their ports, so a restart never meets a held one.
       // One that ignores the request is killed after five seconds rather than hanging the stop.
@@ -325,8 +331,8 @@ try {
     if (command === 'artifact') result = await request(endpoints.driver, config.readToken('driver-control'), `/control/artifacts/${option('receipt')}`);
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(`Accord ${version} — discover, message, share; Node 22.16+\n\n  accord install [--no-start] [--dry-run] [--clients codex,claude,opencode,grok,omp,hermes,zcode,dsh]\n  accord connect|disconnect SSH_HOST\n  accord share-sessions --host AUTHORITY [--off]\n  accord session open --label NAME [--session-file FILE] [--native SOURCE:ID]\n  accord session close [--session-file FILE]\n  accord announce --label NAME --activity TEXT [--capabilities a,b]\n  accord find [--query TEXT]\n  accord send --to ADDRESS --text TEXT [--notify] [--key KEY]\n  accord schedule --text TEXT [--to ADDR] (--at ISO|--in 30m|--every 1h|--on reservation:RES[:active|released]|job:ID[:states]|idle:SESSION:MIN|topic:NAME) [--wake] [--expires 7d] [--max N] [--host AUTHORITY] [--key KEY]\n  accord schedules [--all] [--host AUTHORITY]\n  accord unschedule --id ID [--host AUTHORITY]\n  accord publish --topic NAME [--text TEXT]\n  accord messenger claim [--backlog]|release PRINCIPAL | claims | inbox | reply --delivery ID [--body-file FILE]\n  accord inbox [--wait-ms 3600000]\n  accord read --id DELIVERY_ID\n  accord sent --id MESSAGE_ID\n  accord reserve --resource ADDRESS --purpose TEXT [--duration-ms MS] [--key KEY]\n  accord reservation|release --id ID [--host AUTHORITY]\n  accord extend --id ID [--host AUTHORITY] [--duration-ms MS]\n  accord workload start|status|list --id ID [--host AUTHORITY]\n  accord workload register --id ID --file TARGETS.json [--host AUTHORITY]\n  accord workload launch --id ID --workload BINDING_ID [--host AUTHORITY]\n  accord workload policy --data DIR --file POLICY.json (operator only)\n  accord workload adopt --data DIR --file ADOPTION.json (operator only)\n  accord resource list|register --file MANIFEST\n  accord resource remove --id NAME\n  accord plugins\n  accord process-start|process-status --claim ID [--key KEY]\n  accord doctor\n  accord run -- COMMAND [ARGS]\n  accord context\n  accord claim|wait --key KEY [--task ID]\n  accord inspect --claim ID\n  accord checkpoint --claim ID --key KEY --note TEXT\n  accord renew --claim ID --key KEY --lease-ms MS\n  accord write --claim ID --key KEY --input FILE\n  accord finish --claim ID --key KEY --receipt ID\n  accord host [--notice]\n  accord mcp\n  accord service install [--enable]\n  accord join --url LOOPBACK --authority ID --discovery-file FILE\n  accord leave --authority ID\n  accord sessions [--query TEXT] [--host AUTHORITY]\n  accord session-read --id ID\n  accord retire --session ID --reason R | --source S --external-id X --reason R\n  accord lifecycle sweep [--dry-run]\n  accord report|job|ask|snooze --input JSON_FILE\n  accord jobs|overseer\n  accord policy|signal --input JSON_FILE\n  accord privacy --source SOURCE --on|--off\n  accord question --id ID\n  accord telemetry|machine [--host AUTHORITY]\n  accord network\n  accord init --data DIR\n  accord up --data DIR [--port 8787] [--driver-port 8788]\n  accord board --data DIR\n  accord submit --data DIR --input FILE --expected FILE [--title TEXT]\n  accord pause|resume --data DIR\n  accord artifact --data DIR --receipt ID\n\nOutput is JSON except help and --notice; run inherits its child's output. init creates an admin identity; agents enroll their own sessions.\nRun npm run demo for the isolated two-process recovery proof. No model or GPU is required.`);
+    console.log(`Accord ${version} — discover, message, share; Node 22.16+\n\n  accord install [--no-start] [--dry-run] [--clients codex,claude,opencode,grok,omp,hermes,zcode,dsh,antigravity]\n  accord connect|disconnect SSH_HOST\n  accord share-sessions --host AUTHORITY [--off]\n  accord session open --label NAME [--session-file FILE] [--native SOURCE:ID]\n  accord session close [--session-file FILE]\n  accord announce --label NAME --activity TEXT [--capabilities a,b]\n  accord find [--query TEXT]\n  accord send --to ADDRESS --text TEXT [--notify] [--key KEY]\n  accord schedule --text TEXT [--to ADDR] (--at ISO|--in 30m|--every 1h|--on reservation:RES[:active|released]|job:ID[:states]|idle:SESSION:MIN|topic:NAME) [--wake] [--expires 7d] [--max N] [--host AUTHORITY] [--key KEY]\n  accord schedules [--all] [--host AUTHORITY]\n  accord unschedule --id ID [--host AUTHORITY]\n  accord publish --topic NAME [--text TEXT]\n  accord messenger claim [--backlog]|release PRINCIPAL | claims | inbox | reply --delivery ID [--body-file FILE]\n  accord inbox [--wait-ms 3600000]\n  accord read --id DELIVERY_ID\n  accord sent --id MESSAGE_ID\n  accord reserve --resource ADDRESS --purpose TEXT [--duration-ms MS] [--key KEY]\n  accord reservation|release --id ID [--host AUTHORITY]\n  accord extend --id ID [--host AUTHORITY] [--duration-ms MS]\n  accord workload start|status|list --id ID [--host AUTHORITY]\n  accord workload register --id ID --file TARGETS.json [--host AUTHORITY]\n  accord workload launch --id ID --workload BINDING_ID [--host AUTHORITY]\n  accord workload policy --data DIR --file POLICY.json (operator only)\n  accord workload adopt --data DIR --file ADOPTION.json (operator only)\n  accord resource list|register --file MANIFEST\n  accord resource remove --id NAME\n  accord plugins\n  accord process-start|process-status --claim ID [--key KEY]\n  accord doctor\n  accord run -- COMMAND [ARGS]\n  accord context\n  accord claim|wait --key KEY [--task ID]\n  accord inspect --claim ID\n  accord checkpoint --claim ID --key KEY --note TEXT\n  accord renew --claim ID --key KEY --lease-ms MS\n  accord write --claim ID --key KEY --input FILE\n  accord finish --claim ID --key KEY --receipt ID\n  accord host [--notice]\n  accord mcp\n  accord service install [--enable]\n  accord join --url LOOPBACK --authority ID --discovery-file FILE\n  accord leave --authority ID\n  accord sessions [--query TEXT] [--host AUTHORITY]\n  accord session-read --id ID\n  accord retire --session ID --reason R | --source S --external-id X --reason R\n  accord lifecycle sweep [--dry-run]\n  accord report|job|ask|snooze --input JSON_FILE\n  accord jobs|overseer\n  accord policy|signal --input JSON_FILE\n  accord privacy --source SOURCE --on|--off\n  accord question --id ID\n  accord telemetry|machine [--host AUTHORITY]\n  accord network\n  accord init --data DIR\n  accord up --data DIR [--port 8787] [--driver-port 8788]\n  accord board --data DIR\n  accord submit --data DIR --input FILE --expected FILE [--title TEXT]\n  accord pause|resume --data DIR\n  accord artifact --data DIR --receipt ID\n\nOutput is JSON except help and --notice; run inherits its child's output. init creates an admin identity; agents enroll their own sessions.\nRun npm run demo for the isolated two-process recovery proof. No model or GPU is required.`);
   }
 } catch (error) {
-  console.error(JSON.stringify({ error: { code: error.code || 'STARTUP_FAILED', message: error.message }, ...(error.inboxPending?{inboxPending:error.inboxPending}:{}) })); process.exit(1);
+  console.error(JSON.stringify({ error: { code: error.code || 'STARTUP_FAILED', message: error.message }, ...notices(error) })); process.exit(1);
 }

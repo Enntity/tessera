@@ -23,6 +23,8 @@ export function fail(code, message, status = 409) {
 export function requireThat(condition, code, message, status = 409) {
   if (!condition) fail(code, message, status);
 }
+// What a worker's reply carries besides its answer, on success and failure alike.
+export const notices = from => Object.fromEntries(['inboxPending','deliveryProblems','holdsEnding'].filter(k => from?.[k]).map(k => [k, from[k]]));
 export function text(value, name, max = 2000) {
   requireThat(typeof value === 'string' && value.length > 0 && value.length <= max,
     'INVALID_INPUT', `${name} must be a nonempty string of at most ${max} characters`, 400);
@@ -100,7 +102,7 @@ export function createHttp(handler) {
       if (!res.writableEnded) {
         res.statusCode = error.status || 500;
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: { code: error.code || 'INTERNAL_ERROR', message: error.code ? error.message : 'Internal error; no success acknowledged' }, ...(error.inboxPending?{inboxPending:error.inboxPending}:{}),...(error.deliveryProblems?{deliveryProblems:error.deliveryProblems}:{}) }));
+        res.end(JSON.stringify({ error: { code: error.code || 'INTERNAL_ERROR', message: error.code ? error.message : 'Internal error; no success acknowledged' }, ...notices(error) }));
       }
     }
   });
@@ -155,7 +157,7 @@ export async function request(url, credential, path, body, timeout = 2000) {
     signal: AbortSignal.timeout(timeout), redirect: 'error'
   });
   const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error?.message || 'Request failed'), { code: result.error?.code, status: response.status, ...(result.inboxPending?{inboxPending:result.inboxPending}:{}),...(result.deliveryProblems?{deliveryProblems:result.deliveryProblems}:{}) });
+  if (!response.ok) throw Object.assign(new Error(result.error?.message || 'Request failed'), { code: result.error?.code, status: response.status, ...notices(result) });
   return result;
 }
 
@@ -167,3 +169,5 @@ export function loopbackUrl(value) {
     'BAD_ENDPOINT', 'Use a loopback HTTP origin; remote hosts require an authenticated SSH tunnel', 400);
   return url.origin;
 }
+// Agents whose harness runs Accord's hooks with the exact native conversation ID.
+export const hookSources=['codex','claude','antigravity'];
